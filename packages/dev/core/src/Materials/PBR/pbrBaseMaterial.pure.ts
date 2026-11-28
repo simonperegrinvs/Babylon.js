@@ -1252,11 +1252,11 @@ export abstract class PBRBaseMaterial extends PBRBaseMaterialBase {
             const framebufferCompatible =
                 previousEffect &&
                 previousEffect._multiTarget === effect._multiTarget &&
-                previousEffect.defines.match(/^#define SCENE_MRT_COUNT (\d+)$/m)?.[1] === effect.defines.match(/^#define SCENE_MRT_COUNT (\d+)$/m)?.[1];
+                previousEffect._getHotSwapDefines().mrtCount === effect._getHotSwapDefines().mrtCount;
             const samplersCompatible =
                 previousEffect &&
                 previousEffect.getSamplers().join(",") === effect.getSamplers().join(",") &&
-                (previousEffect.defines.match(/^#define SHADOWCUBE\d+.*$/gm) ?? []).join("\n") === (effect.defines.match(/^#define SHADOWCUBE\d+.*$/gm) ?? []).join("\n");
+                previousEffect._getHotSwapDefines().shadowCubes === effect._getHotSwapDefines().shadowCubes;
             if (this.allowShaderHotSwapping && previousEffect && framebufferCompatible && samplersCompatible && !effect.isReady()) {
                 defines.markAsUnprocessed();
 

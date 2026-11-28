@@ -587,6 +587,27 @@ export class Effect implements IDisposable {
         return this._samplerList;
     }
 
+    private _hotSwapDefines: Nullable<{ defines: string; mrtCount: string | undefined; shadowCubes: string }> = null;
+
+    /**
+     * Gets the defines that decide whether a material may keep drawing with this effect while another one compiles: the
+     * SCENE_MRT_COUNT value and the SHADOWCUBE define lines. Read once per defines text rather than on every comparison.
+     * @returns the SCENE_MRT_COUNT value (undefined without one) and the SHADOWCUBE lines joined by line feeds
+     * @internal
+     */
+    public _getHotSwapDefines(): { mrtCount: string | undefined; shadowCubes: string } {
+        const defines = this.defines;
+        let hotSwapDefines = this._hotSwapDefines;
+        if (!hotSwapDefines || hotSwapDefines.defines !== defines) {
+            hotSwapDefines = this._hotSwapDefines = {
+                defines,
+                mrtCount: defines.match(/^#define SCENE_MRT_COUNT (\d+)$/m)?.[1],
+                shadowCubes: (defines.match(/^#define SHADOWCUBE\d+.*$/gm) ?? []).join("\n"),
+            };
+        }
+        return hotSwapDefines;
+    }
+
     /**
      * Returns an array of uniform variable names
      * @returns The array of uniform variable names.
