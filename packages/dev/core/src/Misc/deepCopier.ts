@@ -23,11 +23,14 @@ const CloneValue = (source: any, destinationObject: any, shallowCopyValues: bool
 
 function GetAllPropertyNames(obj: any): string[] {
     const props: string[] = [];
+    // The names over the prototype chain, each at its first occurrence; a set rather than a search of the list for each name
+    const seen = new Set<string>();
 
     do {
         const propNames = Object.getOwnPropertyNames(obj);
         for (const prop of propNames) {
-            if (props.indexOf(prop) === -1) {
+            if (!seen.has(prop)) {
+                seen.add(prop);
                 props.push(prop);
             }
         }
