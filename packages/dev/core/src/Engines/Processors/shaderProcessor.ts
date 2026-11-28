@@ -30,6 +30,52 @@ const ReusableMatches: RegExpMatchArray[] = [];
 
 const MoveCursorRegex = /(#ifdef)|(#else)|(#elif)|(#endif)|(#ifndef)|(#if)/;
 
+/** A map that keeps its ShaderProcessingCache.MaxEntries most recently used entries */
+class LeastRecentlyUsedCache<T> {
+    private _map = new Map<string, T>();
+
+    public get(key: string): T | undefined {
+        const value = this._map.get(key);
+        if (value !== undefined) {
+            this._map.delete(key);
+            this._map.set(key, value);
+        }
+        return value;
+    }
+
+    public set(key: string, value: T): void {
+        this._map.delete(key);
+        if (ShaderProcessingCache.MaxEntries <= 0) {
+            return;
+        }
+        this._map.set(key, value);
+        while (this._map.size > ShaderProcessingCache.MaxEntries) {
+            this._map.delete(this._map.keys().next().value!);
+        }
+    }
+
+    public clear(): void {
+        this._map.clear();
+    }
+}
+
+/** The decomposed tree of each source text evaluated by EvaluatePreProcessors */
+const DecomposedSources = new LeastRecentlyUsedCache<ShaderCodeNode>();
+
+/**
+ * Caches of the shader processing steps that depend only on their input text, not on the defines: the tree of preprocessor
+ * conditions decomposed from a source. Most effects share a few sources and differ only in their defines.
+ */
+export class ShaderProcessingCache {
+    /** Maximum number of entries of each cache, the least recently used being dropped first; 0 disables the caches */
+    public static MaxEntries = 32;
+
+    /** Empties the caches */
+    public static Clear(): void {
+        DecomposedSources.clear();
+    }
+}
+
 /** @internal */
 export function Initialize(options: _IProcessingOptions): void {
     if (options.processor && options.processor.initializeShaders) {
@@ -286,14 +332,19 @@ function EvaluatePreProcessors(
     options: _IProcessingOptions,
     preProcessorsFromCode: { [key: string]: string }
 ): string {
-    const rootNode = new ShaderCodeNode();
-    const cursor = new ShaderCodeCursor();
+    // Decompose (We keep it in 2 steps so it is easier to maintain and perf hit is insignificant). The tree depends only on the
+    // source text and is only read when recomposing, so the tree of a source already decomposed is reused.
+    let rootNode = DecomposedSources.get(sourceCode);
+    if (!rootNode) {
+        rootNode = new ShaderCodeNode();
+        const cursor = new ShaderCodeCursor();
 
-    cursor.lineIndex = -1;
-    cursor.lines = sourceCode.split("\n");
+        cursor.lineIndex = -1;
+        cursor.lines = sourceCode.split("\n");
 
-    // Decompose (We keep it in 2 steps so it is easier to maintain and perf hit is insignificant)
-    MoveCursor(cursor, rootNode, preProcessorsFromCode);
+        MoveCursor(cursor, rootNode, preProcessorsFromCode);
+        DecomposedSources.set(sourceCode, rootNode);
+    }
 
     // Recompose
     return rootNode.process(preprocessors, options, preProcessorsFromCode);
