@@ -86,7 +86,7 @@ varying vec2 vUV;
 
 		for (int i = 0; i < SAMPLES; ++i) {
 			// get sample position:
-		    vec3 samplePosition = scales[(i + int(random.x * 16.0)) % 16] * tbn * sampleSphere[(i + int(random.y * 16.0)) % 16];
+		    vec3 samplePosition = scales[(i + int(random.x * 16.0)) % 16] * tbn * sampleSphere[(i + int(random.y * 16.0)) % SAMPLES];
 		    samplePosition = samplePosition * correctedRadius + origin;
 
 			// project sample position:

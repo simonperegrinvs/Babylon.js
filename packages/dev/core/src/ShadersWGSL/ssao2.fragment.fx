@@ -89,7 +89,7 @@ var textureSampler: texture_2d<f32>;
 
 		for (var i: i32 = 0; i < SAMPLES; i++) {
 			// get sample position:
-		    var samplePosition: vec3f = scales[(i +  i32(random.x * 16.0)) % 16] * tbn * uniforms.sampleSphere[(i +  i32(random.y * 16.0)) % 16];
+		    var samplePosition: vec3f = scales[(i +  i32(random.x * 16.0)) % 16] * tbn * uniforms.sampleSphere[(i +  i32(random.y * 16.0)) % SAMPLES];
 		    samplePosition = samplePosition * correctedRadius + origin;
 
 			// project sample position:

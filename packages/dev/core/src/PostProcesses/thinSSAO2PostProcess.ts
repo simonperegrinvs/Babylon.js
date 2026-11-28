@@ -5,7 +5,6 @@ import { ShaderLanguage } from "core/Materials/shaderLanguage";
 import { Matrix, Vector2, Vector3 } from "core/Maths/math.vector.pure";
 import { Camera } from "core/Cameras/camera.pure";
 import { RawTexture } from "core/Materials/Textures/rawTexture";
-import { RandomRange } from "core/Maths/math.scalar.functions";
 import { Texture } from "core/Materials/Textures/texture.pure";
 
 /**
@@ -86,6 +85,24 @@ export class ThinSSAO2PostProcess extends EffectWrapper {
     }
     public get samples(): number {
         return this._samples;
+    }
+
+    private _randomSeed: number | null = null;
+
+    /** Unsigned 32-bit seed for repeatable AO noise and samples; null (default) keeps random sampling. */
+    public get randomSeed(): number | null {
+        return this._randomSeed;
+    }
+    public set randomSeed(value: number | null) {
+        if (value !== null && (!Number.isInteger(value) || value < 0 || value > 0xffffffff)) {
+            throw new RangeError("randomSeed must be an unsigned 32-bit integer or null");
+        }
+        if (this._randomSeed === value) {
+            return;
+        }
+        this._randomSeed = value;
+        this._createRandomTexture();
+        this._sampleSphere = this._generateHemisphere();
     }
 
     public totalStrength: number = 1.0;
@@ -222,13 +239,28 @@ export class ThinSSAO2PostProcess extends EffectWrapper {
         super.dispose();
     }
 
+    private _createRandomGenerator(stream: number): () => number {
+        if (this._randomSeed === null) {
+            return Math.random;
+        }
+        // Independent, reset Mulberry32 streams keep kernels unaffected by texture generation.
+        let state = (this._randomSeed ^ stream) >>> 0;
+        return () => {
+            state = (state + 0x6d2b79f5) >>> 0;
+            let value = Math.imul(state ^ (state >>> 15), state | 1);
+            value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+            return ((value ^ (value >>> 14)) >>> 0) / 0x100000000;
+        };
+    }
+
     private _createRandomTexture(): void {
         const size = 128;
 
         const data = new Uint8Array(size * size * 4);
         const randVector = Vector2.Zero();
+        const random = this._createRandomGenerator(0x85ebca6b);
         for (let index = 0; index < data.length;) {
-            randVector.set(RandomRange(0, 1), RandomRange(0, 1)).normalize().scaleInPlace(255);
+            randVector.set(random(), random()).normalize().scaleInPlace(255);
             data[index++] = Math.floor(randVector.x);
             data[index++] = Math.floor(randVector.y);
             data[index++] = 0;
@@ -239,6 +271,7 @@ export class ThinSSAO2PostProcess extends EffectWrapper {
         texture.name = "SSAORandomTexture";
         texture.wrapU = Texture.WRAP_ADDRESSMODE;
         texture.wrapV = Texture.WRAP_ADDRESSMODE;
+        this._randomTexture?.dispose();
         this._randomTexture = texture;
     }
 
@@ -269,13 +302,14 @@ export class ThinSSAO2PostProcess extends EffectWrapper {
 
     private _generateHemisphere(): number[] {
         const numSamples = this.samples;
+        const random = this._createRandomGenerator(0xc2b2ae35);
         const result = [];
         let vector;
 
         let i = 0;
         while (i < numSamples) {
             if (numSamples < 16) {
-                vector = this._hemisphereSampleUniform(Math.random(), Math.random());
+                vector = this._hemisphereSampleUniform(random(), random());
             } else {
                 const rand = this._hammersley(i, numSamples);
                 vector = this._hemisphereSampleUniform(rand[0], rand[1]);

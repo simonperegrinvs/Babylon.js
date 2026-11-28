@@ -43,6 +43,14 @@ export class ThinSSAO2RenderingPipeline {
         return this._ssaoPostProcess.samples;
     }
 
+    /** Unsigned 32-bit seed for repeatable AO noise and samples; null (default) keeps random sampling. */
+    public get randomSeed(): number | null {
+        return this._ssaoPostProcess.randomSeed;
+    }
+    public set randomSeed(value: number | null) {
+        this._ssaoPostProcess.randomSeed = value;
+    }
+
     /**
      * The output strength of the SSAO post-process. Default value is 1.0.
      */

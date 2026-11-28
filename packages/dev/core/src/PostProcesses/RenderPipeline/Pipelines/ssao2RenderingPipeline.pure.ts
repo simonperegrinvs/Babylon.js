@@ -124,6 +124,15 @@ export class SSAO2RenderingPipeline extends PostProcessRenderPipeline {
         return this._thinSSAORenderingPipeline.samples;
     }
 
+    /** Unsigned 32-bit seed for repeatable AO noise and samples; null (default) keeps random sampling. */
+    public get randomSeed(): number | null {
+        return this._thinSSAORenderingPipeline.randomSeed;
+    }
+    @serialize("randomSeed")
+    public set randomSeed(value: number | null) {
+        this._thinSSAORenderingPipeline.randomSeed = value;
+    }
+
     @serialize("textureSamples")
     private _textureSamples: number = 1;
     /**
