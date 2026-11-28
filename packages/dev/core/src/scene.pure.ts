@@ -6580,12 +6580,16 @@ export class Scene implements IAnimatable, IClipPlanesHolder, IAssetContainer {
             return;
         }
 
+        // Each material does what markAsDirty does, but the meshes are walked once for all of them rather than once per material
+        const walk = new Set<Material>();
         for (const material of this.materials) {
             if (predicate && !predicate(material)) {
                 continue;
             }
-            material.markAsDirty(flag);
+            material._markAsDirtyInSharedWalk(flag, walk, this);
         }
+
+        walk.values().next().value?._markAllSubMeshesAsDirtyInOneWalk(this, walk, flag);
     }
 
     /**

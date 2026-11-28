@@ -551,11 +551,26 @@ export class ImageProcessingConfiguration {
      */
     public onUpdateParameters = new Observable<ImageProcessingConfiguration>();
 
+    private static _NotificationCount = 0;
+
+    /**
+     * @internal
+     * Identifies the _updateParameters notification in progress (0 outside of one): the materials observing the configuration
+     * use it to mark all of them in one walk over the meshes, once per notification
+     */
+    public _notificationId = 0;
+
     /**
      * Method called each time the image processing information changes requires to recompile the effect.
      */
     protected _updateParameters(): void {
-        this.onUpdateParameters.notifyObservers(this);
+        const outerNotificationId = this._notificationId;
+        this._notificationId = ++ImageProcessingConfiguration._NotificationCount;
+        try {
+            this.onUpdateParameters.notifyObservers(this);
+        } finally {
+            this._notificationId = outerNotificationId;
+        }
     }
 
     /**

@@ -53,8 +53,12 @@ import { SerializationHelper } from "../Misc/decorators.serialization";
 import { ShaderLanguage } from "./shaderLanguage";
 import { type IAssetContainer } from "core/IAssetContainer";
 import { IsWrapper } from "./drawWrapper.functions";
+import { type ImageProcessingConfiguration } from "./imageProcessingConfiguration.pure";
 
 declare let BABYLON: any;
+
+/** The material that each observer added by Material._observeImageProcessing marks */
+const ImageProcessingListeners = new WeakMap<Observer<ImageProcessingConfiguration>, Material>();
 
 /**
  * Options for compiling materials.
@@ -1813,40 +1817,181 @@ export class Material implements IAnimatable, IClipPlanesHolder {
         }
 
         Material._DirtyCallbackArray.length = 0;
-
-        if (flag & Material.ImageProcessingDirtyFlag) {
-            Material._DirtyCallbackArray.push(Material._ImageProcessingDirtyCallBack);
-        }
-
-        if (flag & Material.TextureDirtyFlag) {
-            Material._DirtyCallbackArray.push(Material._TextureDirtyCallBack);
-        }
-
-        if (flag & Material.LightDirtyFlag) {
-            Material._DirtyCallbackArray.push(Material._LightsDirtyCallBack);
-        }
-
-        if (flag & Material.FresnelDirtyFlag) {
-            Material._DirtyCallbackArray.push(Material._FresnelDirtyCallBack);
-        }
-
-        if (flag & Material.AttributesDirtyFlag) {
-            Material._DirtyCallbackArray.push(Material._AttributeDirtyCallBack);
-        }
-
-        if (flag & Material.MiscDirtyFlag) {
-            Material._DirtyCallbackArray.push(Material._MiscDirtyCallBack);
-        }
-
-        if (flag & Material.PrePassDirtyFlag) {
-            Material._DirtyCallbackArray.push(Material._PrePassDirtyCallBack);
-        }
+        Material._AddDirtyCallBacks(flag, Material._DirtyCallbackArray);
 
         if (Material._DirtyCallbackArray.length) {
             this._markAllSubMeshesAsDirty(Material._RunDirtyCallBacks);
         }
 
         this.getScene().resetCachedMaterial();
+    }
+
+    private static _AddDirtyCallBacks(flag: number, callbacks: Array<(defines: MaterialDefines) => void>): void {
+        if (flag & Material.ImageProcessingDirtyFlag) {
+            callbacks.push(Material._ImageProcessingDirtyCallBack);
+        }
+
+        if (flag & Material.TextureDirtyFlag) {
+            callbacks.push(Material._TextureDirtyCallBack);
+        }
+
+        if (flag & Material.LightDirtyFlag) {
+            callbacks.push(Material._LightsDirtyCallBack);
+        }
+
+        if (flag & Material.FresnelDirtyFlag) {
+            callbacks.push(Material._FresnelDirtyCallBack);
+        }
+
+        if (flag & Material.AttributesDirtyFlag) {
+            callbacks.push(Material._AttributeDirtyCallBack);
+        }
+
+        if (flag & Material.MiscDirtyFlag) {
+            callbacks.push(Material._MiscDirtyCallBack);
+        }
+
+        if (flag & Material.PrePassDirtyFlag) {
+            callbacks.push(Material._PrePassDirtyCallBack);
+        }
+    }
+
+    /**
+     * Whether a shared walk over the scene's meshes marks exactly what this material's own markAsDirty and
+     * _markAllSubMeshesAsDirty would: it belongs to the scene, keeps the base class marking and is not blocked
+     * @param scene defines the scene of the shared walk
+     * @returns true when the material can be marked in the shared walk
+     */
+    private _canMarkInSharedWalk(scene: Scene): boolean {
+        return (
+            this.getScene() === scene &&
+            this.markAsDirty === Material.prototype.markAsDirty &&
+            this._markAllSubMeshesAsDirty === Material.prototype._markAllSubMeshesAsDirty &&
+            !scene.blockMaterialDirtyMechanism &&
+            !this._blockDirtyMechanism
+        );
+    }
+
+    /**
+     * Scene.markAllMaterialsAsDirty: does what markAsDirty(flag) does, except that the material is added to `walk` instead of
+     * walking the meshes itself; the caller then walks them once for all the materials (_markAllSubMeshesAsDirtyInOneWalk).
+     * A material that cannot share the walk (a material of another scene added to this scene's list, an overridden marking) is
+     * marked by its own markAsDirty, over its own scene's meshes.
+     * @param flag defines a flag used to determine which parts of the material have to be marked as dirty
+     * @param walk defines the materials the caller will mark in one walk
+     * @param scene defines the scene whose meshes the caller will walk
+     * @internal
+     */
+    public _markAsDirtyInSharedWalk(flag: number, walk: Set<Material>, scene: Scene): void {
+        if (!this._canMarkInSharedWalk(scene)) {
+            this.markAsDirty(flag);
+            return;
+        }
+
+        if (flag & Material.AllDirtyFlag) {
+            walk.add(this);
+        }
+
+        scene.resetCachedMaterial();
+    }
+
+    /**
+     * Marks, in a single walk over the scene's meshes, the draw wrappers that `_markAllSubMeshesAsDirty` of each of the
+     * materials would mark. A draw wrapper is marked only by the material its render pass resolves to, so looking that
+     * material up in the set gives the same draw wrappers as one walk per material.
+     * @param scene defines the scene whose meshes are walked
+     * @param materials defines the materials to mark (each of them belongs to the scene and can share the walk)
+     * @param flag defines a flag used to determine which parts of the materials have to be marked as dirty
+     * @internal
+     */
+    public _markAllSubMeshesAsDirtyInOneWalk(scene: Scene, materials: Set<Material>, flag: number): void {
+        const callbacks: Array<(defines: MaterialDefines) => void> = [];
+        Material._AddDirtyCallBacks(flag, callbacks);
+        if (!materials.size || !callbacks.length) {
+            return;
+        }
+
+        for (const mesh of scene.meshes) {
+            if (!mesh.subMeshes) {
+                continue;
+            }
+            for (const subMesh of mesh.subMeshes) {
+                const drawWrappers = subMesh._drawWrappers;
+                for (let passId = 0; passId < drawWrappers.length; passId++) {
+                    const drawWrapper = drawWrappers[passId];
+                    if (!drawWrapper) {
+                        continue;
+                    }
+
+                    const material = subMesh.getMaterial(true, passId);
+                    if (!material || !materials.has(material) || !drawWrapper.defines || !(drawWrapper.defines as MaterialDefines).markAllAsDirty) {
+                        continue;
+                    }
+
+                    if (material._materialContext === drawWrapper.materialContext) {
+                        for (const callback of callbacks) {
+                            callback(drawWrapper.defines as MaterialDefines);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** @internal The ImageProcessingConfiguration notification this material was last marked for */
+    public _imageProcessingNotificationId = 0;
+
+    /**
+     * Adds the observer through which an image processing configuration marks this material's image processing as dirty
+     * (ImageProcessingMixin)
+     * @param configuration defines the configuration to observe
+     * @returns the observer
+     * @internal
+     */
+    public _observeImageProcessing(configuration: ImageProcessingConfiguration): Observer<ImageProcessingConfiguration> {
+        const observer = configuration.onUpdateParameters.add(() => {
+            this._markImageProcessingListenersAsDirty(configuration);
+        });
+        ImageProcessingListeners.set(observer, this);
+        return observer;
+    }
+
+    /**
+     * One configuration notification reaches every material observing it. The first of them to be notified marks, in one walk
+     * over the meshes, all the observing materials of its scene that have not been marked for this notification yet; the later
+     * ones then have nothing left to do. Outside ImageProcessingConfiguration._updateParameters each material marks itself.
+     * @param configuration defines the notifying configuration
+     */
+    private _markImageProcessingListenersAsDirty(configuration: ImageProcessingConfiguration): void {
+        const notificationId = configuration._notificationId;
+        const scene = this.getScene();
+        if (!notificationId || !this._canMarkInSharedWalk(scene) || this._markAllSubMeshesAsImageProcessingDirty !== Material.prototype._markAllSubMeshesAsImageProcessingDirty) {
+            this._markAllSubMeshesAsImageProcessingDirty();
+            return;
+        }
+
+        if (this._imageProcessingNotificationId === notificationId) {
+            return;
+        }
+
+        const walk = new Set<Material>();
+        for (const observer of configuration.onUpdateParameters.observers) {
+            const material = observer._willBeUnregistered ? undefined : ImageProcessingListeners.get(observer);
+            if (
+                material &&
+                material._imageProcessingNotificationId !== notificationId &&
+                material._canMarkInSharedWalk(scene) &&
+                material._markAllSubMeshesAsImageProcessingDirty === Material.prototype._markAllSubMeshesAsImageProcessingDirty
+            ) {
+                material._imageProcessingNotificationId = notificationId;
+                walk.add(material);
+            }
+        }
+
+        if (!walk.has(this)) {
+            this._markAllSubMeshesAsImageProcessingDirty();
+        }
+        this._markAllSubMeshesAsDirtyInOneWalk(scene, walk, Material.ImageProcessingDirtyFlag);
     }
 
     /**

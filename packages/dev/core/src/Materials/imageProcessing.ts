@@ -86,7 +86,10 @@ export function ImageProcessingMixin<Tbase extends ImageProcessingMixinConstruct
             }
 
             // Attaches observer
-            if (this._imageProcessingConfiguration) {
+            if (this._imageProcessingConfiguration && (this as any)._observeImageProcessing) {
+                // Material: one notification marks all the materials observing the configuration in one walk over the meshes
+                this._imageProcessingObserver = (this as any)._observeImageProcessing(this._imageProcessingConfiguration);
+            } else if (this._imageProcessingConfiguration) {
                 this._imageProcessingObserver = this._imageProcessingConfiguration.onUpdateParameters.add(() => {
                     // Ensure the effect will be rebuilt.
                     if ((this as any)._markAllSubMeshesAsImageProcessingDirty) {
