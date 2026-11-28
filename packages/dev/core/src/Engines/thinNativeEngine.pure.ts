@@ -473,7 +473,7 @@ export class ThinNativeEngine extends ThinEngine {
             support3DTextures: false,
             needTypeSuffixInShaderConstants: false,
             supportMSAA: true,
-            supportSSAO2: false,
+            supportSSAO2: !!this._engine.createMultiFrameBuffer,
             supportIBLShadows: false,
             supportExtendedTextureFormats: false,
             supportSwitchCaseInShader: false,
@@ -579,6 +579,13 @@ export class ThinNativeEngine extends ThinEngine {
 
             this._commandBufferEncoder.endCommandScope();
         };
+    }
+
+    public override resize(forceSetSize = false): void {
+        super.resize(forceSetSize);
+        if (this._engine) {
+            this._engine.setHardwareScalingLevel(this._hardwareScalingLevel);
+        }
     }
 
     public override setHardwareScalingLevel(level: number): void {
@@ -4701,6 +4708,16 @@ export class ThinNativeEngine extends ThinEngine {
     /**
      * @internal
      */
+    public override setDepthStencilTexture(channel: number, uniform: Nullable<WebGLUniformLocation>, texture: Nullable<RenderTargetTexture>): void {
+        if (channel === undefined) {
+            return;
+        }
+        if (uniform) {
+            this._boundUniforms[channel] = uniform;
+        }
+        this._setTexture(channel, texture?.depthStencilTexture ? texture : null, false, true);
+    }
+
     public override _setTexture(channel: number, texture: Nullable<BaseTexture>, isPartOfTextureArray = false, depthStencilTexture = false): boolean {
         const uniform = this._boundUniforms[channel] as unknown as NativeUniform;
         if (!uniform) {

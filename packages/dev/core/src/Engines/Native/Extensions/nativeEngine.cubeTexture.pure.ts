@@ -9,6 +9,7 @@ import { type Nullable } from "../../../types";
 import { SphericalPolynomial } from "../../../Maths/sphericalPolynomial.pure";
 import { Constants } from "../../constants";
 import { ThinNativeEngine } from "../../thinNativeEngine.pure";
+import { NativeEngine } from "../../nativeEngine.pure";
 
 function ApplySphericalPolynomialFromNative(texture: InternalTexture, sphericalPolynomial: ArrayLike<number> | undefined): void {
     if (!sphericalPolynomial || sphericalPolynomial.length < 27) {
@@ -77,7 +78,7 @@ export function RegisterNativeEngineCubeTexture(): void {
     }
     _Registered = true;
 
-    ThinNativeEngine.prototype.createCubeTexture = function (
+    ThinNativeEngine.prototype.createCubeTexture = (NativeEngine.prototype as unknown as ThinNativeEngine).createCubeTexture = function (
         rootUrl: string,
         scene: Nullable<Scene>,
         files: Nullable<string[]>,
@@ -261,7 +262,7 @@ export function RegisterNativeEngineCubeTexture(): void {
 
     // Native has no WebGL DDS loadData. Initialize prefiltered state before loading so observers
     // cannot trigger unsupported cube-face readback when polynomial generation is disabled.
-    ThinNativeEngine.prototype.createPrefilteredCubeTexture = function (
+    ThinNativeEngine.prototype.createPrefilteredCubeTexture = (NativeEngine.prototype as unknown as ThinNativeEngine).createPrefilteredCubeTexture = function (
         rootUrl: string,
         scene: Nullable<Scene>,
         lodScale: number,
