@@ -897,7 +897,8 @@ export class PrePassRenderer {
     private _update() {
         this._disable();
         let enablePrePass = false;
-        this._scene.imageProcessingConfiguration.applyByPostProcess = false;
+        // Assigned once at the end: an update that ends in the state it started from notifies no image processing observer
+        let applyByPostProcess = false;
 
         if (this._scene._depthPeelingRenderer && this._scene.useOrderIndependentTransparency) {
             this._scene._depthPeelingRenderer.setPrePassRenderer(this);
@@ -954,11 +955,12 @@ export class PrePassRenderer {
                 }
 
                 if (this._hasImageProcessing(postProcesses)) {
-                    this._scene.imageProcessingConfiguration.applyByPostProcess = true;
+                    applyByPostProcess = true;
                 }
             }
         }
 
+        this._scene.imageProcessingConfiguration.applyByPostProcess = applyByPostProcess;
         this._markAllMaterialsAsPrePassDirty();
         this._isDirty = false;
 
@@ -968,11 +970,8 @@ export class PrePassRenderer {
     }
 
     private _markAllMaterialsAsPrePassDirty() {
-        const materials = this._scene.materials;
-
-        for (let i = 0; i < materials.length; i++) {
-            materials[i].markAsDirty(Material.PrePassDirtyFlag);
-        }
+        // markAsDirty on every material, with one walk over the meshes for all of them
+        this._scene.markAllMaterialsAsDirty(Material.PrePassDirtyFlag);
     }
 
     /**
