@@ -18,6 +18,7 @@ import { RegisterRenderTargetTexture, RenderTargetTexture } from "../../Material
 import { PostProcess } from "../../PostProcesses/postProcess.pure";
 import { BlurPostProcess } from "../../PostProcesses/blurPostProcess.pure";
 import { Constants } from "../../Engines/constants";
+import { type ThinEngine } from "../../Engines/thinEngine.pure";
 import { Observable } from "../../Misc/observable";
 import { _WarnImport } from "../../Misc/devTools";
 import { RegisterShadowGeneratorSceneComponent } from "./shadowGeneratorSceneComponent.pure";
@@ -410,6 +411,50 @@ export class ShadowGenerator implements IShadowGenerator {
         this._depthScale = value;
     }
 
+    /**
+     * World-space source radius for cube Poisson contact hardening, independent of Light.radius.
+     * Zero preserves legacy filtering. Supported on Native, WebGL2 and WebGPU; WebGL1 retains
+     * Poisson filtering. Search/filter tangent offsets are capped at 0.25 to limit ray divergence.
+     */
+    public get cubeSourceRadius(): number {
+        return this._cubeSourceRadius;
+    }
+    public set cubeSourceRadius(value: number) {
+        if (!Number.isFinite(value) || value < 0) {
+            throw new RangeError("cubeSourceRadius must be finite and non-negative");
+        }
+        this._cubeSourceRadius = value;
+        this._applyFilterValues();
+    }
+
+    /** Oriented rectangle-source PCSS on Native, WebGL2 and WebGPU; false preserves default filtering.
+     * Uses a single center cube, so blockers hidden from the source center remain approximate.
+     * Search/filter angular tangent offsets are bounded to 0.5 per rectangle axis.
+     */
+    public get useRectAreaContactHardening(): boolean {
+        return this._useRectAreaContactHardening;
+    }
+    public set useRectAreaContactHardening(value: boolean) {
+        this._useRectAreaContactHardening = value;
+        this._applyFilterValues();
+    }
+
+    protected _isRectAreaContactHardeningEnabled(): boolean {
+        const engine = this._scene.getEngine() as ThinEngine;
+        return (
+            this._useRectAreaContactHardening &&
+            this._light.getTypeID() === Light.LIGHTTYPEID_RECT_AREALIGHT &&
+            this._light.needCube() &&
+            this.usePoissonSampling &&
+            (engine.webGLVersion > 1 || engine.isWebGPU)
+        );
+    }
+
+    protected _isCubeSourceRadiusEnabled(): boolean {
+        const engine = this._scene.getEngine() as ThinEngine;
+        return this._cubeSourceRadius > 0 && this._light.needCube() && this.usePoissonSampling && (engine.webGLVersion > 1 || engine.isWebGPU);
+    }
+
     protected _validateFilter(filter: number): number {
         return filter;
     }
@@ -619,6 +664,8 @@ export class ShadowGenerator implements IShadowGenerator {
     }
 
     protected _contactHardeningLightSizeUVRatio = 0.1;
+    protected _cubeSourceRadius = 0;
+    protected _useRectAreaContactHardening = false;
     /**
      * Gets the Light Size (in shadow map uv unit) used in PCSS to determine the blocker search area and the penumbra size.
      * Using a ratio helps keeping shape stability independently of the map size.
@@ -1523,7 +1570,12 @@ export class ShadowGenerator implements IShadowGenerator {
             return;
         }
 
-        if (this.filter === ShadowGenerator.FILTER_NONE || this.filter === ShadowGenerator.FILTER_PCSS) {
+        if (
+            this.filter === ShadowGenerator.FILTER_NONE ||
+            this.filter === ShadowGenerator.FILTER_PCSS ||
+            this._isCubeSourceRadiusEnabled() ||
+            this._isRectAreaContactHardeningEnabled()
+        ) {
             this._shadowMap.updateSamplingMode(Texture.NEAREST_SAMPLINGMODE);
         } else {
             this._shadowMap.updateSamplingMode(Texture.BILINEAR_SAMPLINGMODE);
@@ -1994,7 +2046,18 @@ export class ShadowGenerator implements IShadowGenerator {
             );
         } else {
             effect.setTexture("shadowTexture" + lightIndex, shadowMapForRendering);
-            light._uniformBuffer.updateFloat4("shadowsInfo", this.getDarkness(), this.blurScale / shadowMap.getSize().width, this.depthScale, this.frustumEdgeFalloff, lightIndex);
+            const rectContactHardening = this._isRectAreaContactHardeningEnabled();
+            const cubeContactHardening = light.getTypeID() !== Light.LIGHTTYPEID_RECT_AREALIGHT && this._isCubeSourceRadiusEnabled();
+            const cubePoisson = light.needCube() && this.usePoissonSampling;
+            const contactHardening = rectContactHardening || cubeContactHardening;
+            light._uniformBuffer.updateFloat4(
+                "shadowsInfo",
+                this.getDarkness(),
+                (contactHardening ? 1 : this.blurScale) / shadowMap.getSize().width,
+                cubePoisson ? (rectContactHardening ? 1 : cubeContactHardening ? this._cubeSourceRadius : 0) : this.depthScale,
+                this.frustumEdgeFalloff,
+                lightIndex
+            );
         }
 
         light._uniformBuffer.updateFloat2(
@@ -2208,6 +2271,8 @@ export class ShadowGenerator implements IShadowGenerator {
         serializationObject.usePercentageCloserFiltering = this.usePercentageCloserFiltering;
         serializationObject.useContactHardeningShadow = this.useContactHardeningShadow;
         serializationObject.contactHardeningLightSizeUVRatio = this.contactHardeningLightSizeUVRatio;
+        serializationObject.cubeSourceRadius = this.cubeSourceRadius;
+        serializationObject.useRectAreaContactHardening = this.useRectAreaContactHardening;
         serializationObject.filteringQuality = this.filteringQuality;
         serializationObject.useExponentialShadowMap = this.useExponentialShadowMap;
         serializationObject.useBlurExponentialShadowMap = this.useBlurExponentialShadowMap;
@@ -2309,6 +2374,14 @@ export class ShadowGenerator implements IShadowGenerator {
 
         if (parsedShadowGenerator.contactHardeningLightSizeUVRatio !== undefined) {
             shadowGenerator.contactHardeningLightSizeUVRatio = parsedShadowGenerator.contactHardeningLightSizeUVRatio;
+        }
+
+        if (parsedShadowGenerator.cubeSourceRadius !== undefined) {
+            shadowGenerator.cubeSourceRadius = parsedShadowGenerator.cubeSourceRadius;
+        }
+
+        if (parsedShadowGenerator.useRectAreaContactHardening !== undefined) {
+            shadowGenerator.useRectAreaContactHardening = parsedShadowGenerator.useRectAreaContactHardening;
         }
 
         if (parsedShadowGenerator.filteringQuality !== undefined) {

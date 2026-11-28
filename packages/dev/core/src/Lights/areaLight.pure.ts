@@ -1,11 +1,11 @@
 /** This file must only contain pure code and pure imports */
 
-import { type Vector3 } from "core/Maths/math.vector.pure";
-import { serializeAsVector3 } from "core/Misc/decorators";
 import { RawTexture } from "core/Materials/Textures/rawTexture";
 import { Texture } from "core/Materials/Textures/texture.pure";
 import { Constants } from "core/Engines/constants";
-import { Light } from "core/Lights/light";
+import { ShadowLight } from "core/Lights/shadowLight";
+import { Matrix, Vector3 } from "core/Maths/math.vector.pure";
+import { type Light } from "core/Lights/light";
 import { type Effect } from "core/Materials/effect.pure";
 import { DecodeLTCTextureDataAsync } from "core/Lights/LTC/ltcTextureTool";
 import { type Scene } from "core/scene.pure";
@@ -59,13 +59,7 @@ function CreateSceneLTCTextures(scene: Scene): void {
  * Abstract Area Light class that servers as parent for all Area Lights implementations.
  * The light is emitted from the area in the -Z direction.
  */
-export abstract class AreaLight extends Light {
-    /**
-     * Area Light position.
-     */
-    @serializeAsVector3()
-    public position: Vector3;
-
+export abstract class AreaLight extends ShadowLight {
     /**
      * Creates a area light object.
      * Documentation : https://doc.babylonjs.com/features/featuresDeepDive/lights/lights_introduction
@@ -81,6 +75,31 @@ export abstract class AreaLight extends Light {
         if (!this._scene._ltcTextures) {
             CreateSceneLTCTextures(this._scene);
         }
+    }
+
+    /** Cube visibility is rendered at the source center; attaching a generator is opt-in. */
+    public override needCube(): boolean {
+        return true;
+    }
+
+    public override getShadowDirection(faceIndex?: number): Vector3 {
+        switch (faceIndex) {
+            case 0: return new Vector3(1, 0, 0);
+            case 1: return new Vector3(-1, 0, 0);
+            case 2: return new Vector3(0, -1, 0);
+            case 3: return new Vector3(0, 1, 0);
+            case 4: return new Vector3(0, 0, 1);
+            case 5: return new Vector3(0, 0, -1);
+            default: return Vector3.Zero();
+        }
+    }
+
+    protected _setDefaultShadowProjectionMatrix(matrix: Matrix): void {
+        const engine = this._scene.getEngine();
+        const camera = this._scene.activeCamera;
+        const near = this.getDepthMinZ(camera), far = this.getDepthMaxZ(camera);
+        const reverse = engine.useReverseDepthBuffer;
+        Matrix.PerspectiveFovLHToRef(Math.PI / 2, 1, reverse ? far : near, reverse ? near : far, matrix, true, engine.isNDCHalfZRange, undefined, reverse);
     }
 
     public override transferTexturesToEffect(effect: Effect, lightIndex: string): Light {
@@ -102,10 +121,6 @@ export abstract class AreaLight extends Light {
     }
 
     public override _isReady(): boolean {
-        if (this._scene._ltcTextures) {
-            return this._scene._ltcTextures.LTC1.isReady() && this._scene._ltcTextures.LTC2.isReady();
-        }
-
-        return false;
+        return !!this._scene._ltcTextures && this._scene._ltcTextures.LTC1.isReady() && this._scene._ltcTextures.LTC2.isReady();
     }
 }

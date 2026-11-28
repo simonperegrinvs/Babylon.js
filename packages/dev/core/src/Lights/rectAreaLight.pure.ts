@@ -84,6 +84,36 @@ export class RectAreaLight extends AreaLight {
     }
 
     /**
+     * Returns source luminance: explicit candela intensity is divided by emitting area; explicit
+     * lumen power is divided by PI*area. Automatic, luminance and other modes retain their existing
+     * behavior. Area includes parent transformations of the full width/height basis vectors.
+     * Explicit conversions require finite positive dimensions and area; use metres for cd/m2.
+     */
+    public override getScaledIntensity(): number {
+        const scaledIntensity = super.getScaledIntensity();
+        const mode = this.intensityMode;
+        if (mode !== Light.INTENSITYMODE_LUMINOUSINTENSITY && mode !== Light.INTENSITYMODE_LUMINOUSPOWER) {
+            return scaledIntensity;
+        }
+        const width = this.width,
+            height = this.height;
+        if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+            throw new RangeError("RectAreaLight physical intensity requires finite positive width, height, and area");
+        }
+        let area = width * height;
+        if (this._computeTransformedInformation()) {
+            const u = this._pointTransformedWidth,
+                v = this._pointTransformedHeight;
+            area = Math.hypot(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x);
+        }
+        if (!Number.isFinite(area) || area <= 0) {
+            throw new RangeError("RectAreaLight physical intensity requires finite positive width, height, and area");
+        }
+        const luminance = scaledIntensity / area;
+        return mode === Light.INTENSITYMODE_LUMINOUSPOWER ? luminance / Math.PI : luminance;
+    }
+
+    /**
      * Creates a rectangular area light object.
      * Documentation : https://doc.babylonjs.com/features/featuresDeepDive/lights/lights_introduction
      * @param name The friendly name of the light

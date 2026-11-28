@@ -802,11 +802,12 @@ export function PrepareDefinesForLights(scene: Scene, mesh: AbstractMesh, define
     let lightIndex = 0;
     const state = {
         needNormals: defines._needNormals, // prevents overriding previous reflection or other needs for normals
-        needRebuild: false,
+        needRebuild: defines["AREALIGHTUSED"] === undefined,
         lightmapMode: false,
         shadowEnabled: false,
         specularEnabled: false,
     };
+    defines["AREALIGHTUSED"] = false;
 
     if (scene.lightsEnabled && !disableLighting) {
         // Only worth telling the user about the clamp when lights are actually being dropped because of it:
