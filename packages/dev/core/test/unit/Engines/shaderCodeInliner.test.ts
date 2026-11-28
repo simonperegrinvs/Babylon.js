@@ -92,7 +92,8 @@ void main() {
 }
 `);
         expect(code).not.toMatch(/sampler2D readTexture_/);
-        expect(code).toMatch(/texture\(tex, vec2\(0\.0\)\)/);
+        // The composite argument is substituted in parentheses
+        expect(code).toMatch(/texture\(tex, \(vec2\(0\.0\)\)\)/);
     });
 
     it("copies struct parameters whose type names start like opaque types", () => {
