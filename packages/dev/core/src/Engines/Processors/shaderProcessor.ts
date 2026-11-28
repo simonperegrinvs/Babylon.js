@@ -62,9 +62,42 @@ class LeastRecentlyUsedCache<T> {
 /** The decomposed tree of each source text evaluated by EvaluatePreProcessors */
 const DecomposedSources = new LeastRecentlyUsedCache<ShaderCodeNode>();
 
+/** What an include expansion read besides its source text, in the order it read it */
+interface IIncludeReads {
+    supportsUniformBuffers: boolean;
+    /** Names and contents read from includesShadersStore, alternating */
+    includes: string[];
+    /** Names and values read from indexParameters, alternating */
+    indexParameters: any[];
+    /** Set when an include had to be loaded: the expansion is then not kept */
+    loaded: boolean;
+}
+
+/** The expansion of each source text by ProcessIncludes, with what it read, to check that it still holds */
+const IncludeExpansions = new LeastRecentlyUsedCache<{ reads: IIncludeReads; result: string }>();
+
+function IncludeReadsHold(reads: IIncludeReads, options: _IProcessingOptions): boolean {
+    if (reads.supportsUniformBuffers !== options.supportsUniformBuffers) {
+        return false;
+    }
+    for (let index = 0; index < reads.includes.length; index += 2) {
+        if (options.includesShadersStore[reads.includes[index]] !== reads.includes[index + 1]) {
+            return false;
+        }
+    }
+    for (let index = 0; index < reads.indexParameters.length; index += 2) {
+        if (options.indexParameters[reads.indexParameters[index]] !== reads.indexParameters[index + 1]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /**
  * Caches of the shader processing steps that depend only on their input text, not on the defines: the tree of preprocessor
- * conditions decomposed from a source. Most effects share a few sources and differ only in their defines.
+ * conditions decomposed from a source, and the include expansion of a source (kept with the includes, index parameters and
+ * uniform buffer support it read, and used only while they are unchanged). Most effects share a few sources and differ only
+ * in their defines.
  */
 export class ShaderProcessingCache {
     /** Maximum number of entries of each cache, the least recently used being dropped first; 0 disables the caches */
@@ -73,6 +106,7 @@ export class ShaderProcessingCache {
     /** Empties the caches */
     public static Clear(): void {
         DecomposedSources.clear();
+        IncludeExpansions.clear();
     }
 }
 
@@ -471,6 +505,25 @@ function ApplyPreProcessing(sourceCode: string, options: _IProcessingOptions, en
 
 /** @internal */
 export function ProcessIncludes(sourceCode: string, options: _IProcessingOptions, callback: (data: any) => void): void {
+    const cached = IncludeExpansions.get(sourceCode);
+    if (cached && IncludeReadsHold(cached.reads, options)) {
+        callback(cached.result);
+        return;
+    }
+
+    const reads: IIncludeReads = { supportsUniformBuffers: options.supportsUniformBuffers, includes: [], indexParameters: [], loaded: false };
+    let synchronous = true;
+    ExpandIncludes(sourceCode, options, reads, (result) => {
+        // An expansion that waited for a file is not kept: the source it continued from is no longer this one
+        if (synchronous && !reads.loaded) {
+            IncludeExpansions.set(sourceCode, { reads, result });
+        }
+        callback(result);
+    });
+    synchronous = false;
+}
+
+function ExpandIncludes(sourceCode: string, options: _IProcessingOptions, reads: IIncludeReads, callback: (data: any) => void): void {
     ReusableMatches.length = 0;
     let match: RegExpMatchArray | null;
     // stay back-compat to the old matchAll syntax
@@ -497,6 +550,7 @@ export function ProcessIncludes(sourceCode: string, options: _IProcessingOptions
         if (options.includesShadersStore[includeFile]) {
             // Substitution
             let includeContent = options.includesShadersStore[includeFile];
+            reads.includes.push(includeFile, includeContent);
             if (match[2]) {
                 const splits = match[3].split(",");
 
@@ -520,6 +574,7 @@ export function ProcessIncludes(sourceCode: string, options: _IProcessingOptions
 
                     if (isNaN(maxIndex)) {
                         maxIndex = options.indexParameters[indexSplits[1]];
+                        reads.indexParameters.push(indexSplits[1], maxIndex);
                     }
 
                     for (let i = minIndex; i < maxIndex; i++) {
@@ -558,6 +613,7 @@ export function ProcessIncludes(sourceCode: string, options: _IProcessingOptions
             keepProcessing = keepProcessing || includeContent.indexOf("#include<") >= 0 || includeContent.indexOf("#include <") >= 0;
         } else {
             const includeShaderUrl = options.shadersRepository + "ShadersInclude/" + includeFile + ".fx";
+            reads.loaded = true;
 
             _FunctionContainer.loadFile(includeShaderUrl, (fileContent) => {
                 options.includesShadersStore[includeFile] = fileContent as string;
@@ -571,7 +627,7 @@ export function ProcessIncludes(sourceCode: string, options: _IProcessingOptions
     const returnValue = parts.join("");
 
     if (keepProcessing) {
-        ProcessIncludes(returnValue.toString(), options, callback);
+        ExpandIncludes(returnValue.toString(), options, reads, callback);
     } else {
         callback(returnValue);
     }

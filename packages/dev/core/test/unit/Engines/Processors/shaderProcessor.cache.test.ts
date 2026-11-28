@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Process, ShaderProcessingCache } from "core/Engines/Processors/shaderProcessor";
+import { _FunctionContainer, Process, ProcessIncludes, ShaderProcessingCache } from "core/Engines/Processors/shaderProcessor";
 import { ShaderCodeCursor } from "core/Engines/Processors/shaderCodeCursor";
 import { type IShaderProcessor } from "core/Engines/Processors/iShaderProcessor";
 import { ShaderStore } from "core/Engines/shaderStore";
@@ -216,5 +216,84 @@ describe("Shader processing caches", () => {
         expect(count(() => process(sources[1]))).toBe(1);
         expect(count(() => process(sources[1]))).toBe(1);
         decompositions.mockRestore();
+    });
+
+    describe("include expansions", () => {
+        const expand = (source: string, store: { [key: string]: string }, indexParameters: any, supportsUniformBuffers = true) => {
+            let result: string | undefined;
+            ProcessIncludes(source, { includesShadersStore: store, indexParameters, supportsUniformBuffers, shadersRepository: "repo/" } as any, (code: string) => (result = code));
+            return result;
+        };
+        const uncached = (...args: Parameters<typeof expand>) => {
+            const maxEntries = ShaderProcessingCache.MaxEntries;
+            ShaderProcessingCache.MaxEntries = 0;
+            ShaderProcessingCache.Clear();
+            const result = expand(...args);
+            ShaderProcessingCache.MaxEntries = maxEntries;
+            return result;
+        };
+
+        it("reuses an expansion only while the includes, index parameters and uniform buffer support it read are unchanged", () => {
+            const store: { [key: string]: string } = { ...syntheticStore };
+            const parameters = { maxLights: 3, unused: 1 };
+            const exec = vi.spyOn(RegExp.prototype, "exec");
+            const expandCounted = (supportsUniformBuffers = true) => {
+                exec.mockClear();
+                const result = expand(syntheticSource, store, parameters, supportsUniformBuffers);
+                return { result, expanded: exec.mock.calls.length > 0 };
+            };
+
+            const first = expandCounted();
+            expect(first.expanded).toBe(true);
+            expect(expandCounted()).toEqual({ result: first.result, expanded: false });
+
+            // A parameter or include the expansion did not read changes nothing
+            parameters.unused = 2;
+            store.unrelated = "float unrelated;\n";
+            expect(expandCounted()).toEqual({ result: first.result, expanded: false });
+
+            const checks: [string, () => void][] = [
+                ["index parameter", () => (parameters.maxLights = 2)],
+                ["nested include", () => (store.valueFragment = "float NAME = VALUE * 2.0;\n")],
+                ["include", () => (store.lightDecl = store.lightDecl + "float extra{X};\n")],
+            ];
+            for (const [_name, change] of checks) {
+                // Kept before the change (the uncached reference below empties the caches)
+                expand(syntheticSource, store, parameters);
+                expect(expandCounted().expanded).toBe(false);
+                change();
+                const changed = expandCounted();
+                expect(changed.expanded).toBe(true);
+                expect(changed.result).not.toBe(first.result);
+                expect(changed.result).toBe(uncached(syntheticSource, store, parameters));
+            }
+
+            const withoutUbo = expand(syntheticSource, store, parameters, false);
+            expect(withoutUbo).toBe(uncached(syntheticSource, store, parameters, false));
+            expect(withoutUbo).not.toBe(expand(syntheticSource, store, parameters, true));
+            exec.mockRestore();
+        });
+
+        it("does not keep an expansion that loaded an include", () => {
+            const store: { [key: string]: string } = { valueFragment: syntheticStore.valueFragment };
+            const loadFile = vi.spyOn(_FunctionContainer, "loadFile").mockImplementation((url: string, onSuccess: (data: string) => void) => {
+                onSuccess(url.endsWith("loaded.fx") ? "float loaded;\n#include<valueFragment>(NAME,inner,VALUE,4.0)\n" : "");
+                return {} as any;
+            });
+            const source = "#include<loaded>\n#include<valueFragment>(NAME,outer,VALUE,5.0)\n";
+            const expected = expand(source, store, {});
+            expect(expected).toContain("float loaded;\nfloat inner = 4.0;\n");
+            expect(expected).toContain("float outer = 5.0;");
+            expect(expected).not.toContain("#include");
+            expect(loadFile).toHaveBeenCalledTimes(1);
+            expect(loadFile.mock.calls[0][0]).toBe("repo/ShadersInclude/loaded.fx");
+
+            delete store.loaded;
+            expect(expand(source, store, {})).toBe(expected);
+            expect(loadFile).toHaveBeenCalledTimes(2);
+            expect(expand(source, store, {})).toBe(expected);
+            expect(loadFile).toHaveBeenCalledTimes(2);
+            loadFile.mockRestore();
+        });
     });
 });
