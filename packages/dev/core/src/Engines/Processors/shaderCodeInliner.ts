@@ -181,10 +181,10 @@ function FindEnclosingCallee(s: string, index: number): string | null {
  * and arguments of functions with out or inout parameters
  * @param body code of the function body, without comments
  * @param name name of the variable
- * @param functionsWithOutputParameters names of the functions that have out or inout parameters
+ * @param functionsWithOutputParameters gives the names of the functions that have out or inout parameters
  * @returns true if the variable may be written in the body
  */
-function IsWrittenInBody(body: string, name: string, functionsWithOutputParameters: Set<string>): boolean {
+function IsWrittenInBody(body: string, name: string, functionsWithOutputParameters: () => Set<string>): boolean {
     for (let index = body.indexOf(name); index >= 0; index = body.indexOf(name, index + name.length)) {
         const end = index + name.length;
         if ((index > 0 && IsIdentifierChar(body.charAt(index - 1))) || (end < body.length && IsIdentifierChar(body.charAt(end)))) {
@@ -206,7 +206,7 @@ function IsWrittenInBody(body: string, name: string, functionsWithOutputParamete
         const next = body.charAt(nextIndex);
         if ((previous === "(" || previous === ",") && (next === "," || next === ")")) {
             const callee = FindEnclosingCallee(body, previousIndex);
-            if (callee !== null && functionsWithOutputParameters.has(callee)) {
+            if (callee !== null && functionsWithOutputParameters().has(callee)) {
                 return true;
             }
         }
@@ -264,7 +264,15 @@ export class ShaderCodeInliner {
 
     private _collectFunctions() {
         let startIndex = 0;
-        const functionsWithOutputParameters = FindFunctionsWithOutputParameters(RemoveComments(this._sourceCode));
+        // Looked for in the source as it is before any function is collected, and only once a parameter passed on to a call needs it
+        const sourceCode = this._sourceCode;
+        let functionsWithOutputParametersFound: Set<string> | undefined;
+        const functionsWithOutputParameters = () => {
+            if (!functionsWithOutputParametersFound) {
+                functionsWithOutputParametersFound = FindFunctionsWithOutputParameters(RemoveComments(sourceCode));
+            }
+            return functionsWithOutputParametersFound;
+        };
 
         while (startIndex < this._sourceCode.length) {
             // locate the function to inline and extract its name

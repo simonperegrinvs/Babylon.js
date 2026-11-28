@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { ShaderCodeInliner } from "core/Engines/Processors/shaderCodeInliner";
 
 function Inline(source: string): string {
@@ -235,5 +235,45 @@ void main() {
 `);
         expect(code).toMatch(/x \* 2\.0;/);
         expect(code).not.toMatch(/\ba \* 2\.0/);
+    });
+
+    describe("functions with output parameters", () => {
+        /** The number of searches for function headers (the scan for functions with output parameters) while inlining */
+        const headerScans = (source: string) => {
+            const exec = vi.spyOn(RegExp.prototype, "exec");
+            const code = Inline(source);
+            const scans = exec.mock.contexts.filter((regexp) => (regexp as RegExp).source === "(\\w+)\\s*\\(([^()]*)\\)\\s*[{;]").length;
+            exec.mockRestore();
+            return { code, scans };
+        };
+
+        it("are looked for only when a parameter is passed on to a call", () => {
+            expect(headerScans("void main() { float x = 1.0; gl_FragColor = vec4(x); }\n").scans).toBe(0);
+            expect(headerScans("#define inline\nfloat g(float a) { return a * 2.0; }\nvoid main() { gl_FragColor = vec4(g(1.0)); }\n").scans).toBe(0);
+            const passed = headerScans("#define inline\nfloat g(float a) { return max(a, 0.0); }\nvoid main() { gl_FragColor = vec4(g(1.0)); }\n");
+            expect(passed.scans).toBeGreaterThan(0);
+            expect(passed.code).toMatch(/max\(\(1\.0\), 0\.0\)|max\(1\.0, 0\.0\)/);
+        });
+
+        it("are looked for in the source as it was before the inline functions were collected", () => {
+            // setValue is inline, so it is removed from the source before h is analyzed: h's parameter is still written through it
+            const { code } = headerScans(`
+#define inline
+void setValue(out float v) {
+    v = 3.0;
+}
+#define inline
+float h(float a) {
+    setValue(a);
+    return a;
+}
+void main() {
+    float x = 1.0;
+    gl_FragColor = vec4(h(x), x, 0.0, 1.0);
+}
+`);
+            expect(code).toMatch(/float h_a_c\d+ = x;/);
+            expect(code).not.toMatch(/(?<![\w.])x\s*=\s*3\.0/);
+        });
     });
 });
