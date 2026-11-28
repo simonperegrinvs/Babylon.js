@@ -124,7 +124,12 @@ fn computeProjectionTextureDiffuseLighting(projectionLightTexture: texture_2d<f3
 
     #if defined(AREALIGHTUSED) && defined(AREALIGHTSUPPORTED)
         fn computeAreaSpecularLighting(info: preLightingInfo, specularColor: vec3f, reflectance0: vec3f, reflectance90: vec3f) -> vec3f {
-            var fresnel:vec3f  = reflectance0 * specularColor * info.areaLightFresnel.x + ( vec3f( 1.0 ) - specularColor ) * info.areaLightFresnel.y * reflectance90;
+            #ifdef LIGHTSPECULARCOLOR
+                // specularColor is the light's specular color: the Fresnel term is the material's alone.
+                var fresnel:vec3f = reflectance0 * info.areaLightFresnel.x + (reflectance90 - reflectance0) * info.areaLightFresnel.y;
+            #else
+                var fresnel:vec3f  = reflectance0 * specularColor * info.areaLightFresnel.x + ( vec3f( 1.0 ) - specularColor ) * info.areaLightFresnel.y * reflectance90;
+            #endif
             return specularColor * fresnel * info.areaLightSpecular;
         }
 

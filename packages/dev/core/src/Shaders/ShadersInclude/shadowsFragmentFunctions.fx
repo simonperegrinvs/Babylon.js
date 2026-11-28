@@ -550,6 +550,151 @@
             vec3(0.)
         );
 
+        // Snaps a cube direction to the center of the shadow-map texel it falls in.
+        #define inline
+        vec3 cubeShadowTexelDirection(vec3 direction, float inverseMapSize)
+        {
+            vec3 absolute = abs(direction);
+            float major = max(absolute.x, max(absolute.y, absolute.z));
+            vec3 face = direction / major;
+            vec3 snapped = clamp((floor((face * 0.5 + 0.5) / inverseMapSize) + 0.5) * (2. * inverseMapSize) - 1., vec3(-1. + inverseMapSize), vec3(1. - inverseMapSize));
+            if (absolute.x >= absolute.y && absolute.x >= absolute.z) { snapped.x = sign(direction.x); }
+            else if (absolute.y >= absolute.z) { snapped.y = sign(direction.y); }
+            else { snapped.z = sign(direction.z); }
+            return normalize(snapped);
+        }
+
+        #define inline
+        float cubeContactShadowDepth(samplerCube shadowSampler, vec3 direction)
+        {
+            direction.y = -direction.y;
+            #ifndef SHADOWFLOAT
+                return unpack(textureCubeLodEXT(shadowSampler, direction, 0.));
+            #else
+                return textureCubeLodEXT(shadowSampler, direction, 0.).x;
+            #endif
+        }
+
+        // Contact-hardening (PCSS) cube shadow for a spherical source of radius sourceRadius: a blocker search and
+        // a filter, both on the receiver's plane, whose cone widths follow the source size.
+        #define inline
+        float computeShadowWithContactHardeningCube(vec3 worldPos, vec3 lightPosition, samplerCube shadowSampler, float inverseMapSize, float sourceRadius, float darkness, vec2 depthValues)
+        {
+            vec3 offset = worldPos - lightPosition;
+            float receiverDistance = length(offset);
+            vec3 direction = offset / max(receiverDistance, 0.0001);
+            vec3 planeNormal = cross(dFdx(worldPos), dFdy(worldPos));
+            float planeDistance = dot(planeNormal, offset);
+            float result = 1.;
+            if (dot(planeNormal, planeNormal) < 1e-20 || receiverDistance <= 0.0001) {
+                result = computeShadowWithPoissonSamplingCube(worldPos, lightPosition, shadowSampler, inverseMapSize, darkness, depthValues);
+            } else {
+                vec3 referenceAxis = abs(direction.z) < 0.999 ? vec3(0., 0., 1.) : vec3(0., 1., 0.);
+                vec3 tangent = normalize(cross(referenceAxis, direction));
+                vec3 bitangent = cross(direction, tangent);
+                float nearDistance = max(depthValues.x, 0.0001);
+                float searchRadius = max(2. * inverseMapSize, min(0.25, sourceRadius * max(receiverDistance - nearDistance, 0.) / (nearDistance * receiverDistance)));
+                float blockerSum = 0.;
+                float blockerCount = 0.;
+                for (int i = 0; i < 16; i++) {
+                    vec2 disk = i == 0 ? vec2(0.) : PoissonSamplers32[i - 1].xy;
+                    vec3 sampleDirection = cubeShadowTexelDirection(normalize(direction + (tangent * disk.x + bitangent * disk.y) * searchRadius), inverseMapSize);
+                    float denominator = dot(planeNormal, sampleDirection);
+                    if (denominator * planeDistance > 0.) {
+                        float planeReceiver = planeDistance / denominator;
+                        float storedDepth = cubeContactShadowDepth(shadowSampler, sampleDirection);
+                        float receiverDepth = clamp((planeReceiver + depthValues.x) / depthValues.y, 0., 1.);
+                        if (storedDepth < receiverDepth) {
+                            blockerSum += max(storedDepth * depthValues.y - depthValues.x, nearDistance);
+                            blockerCount += 1.;
+                        }
+                    }
+                }
+                if (blockerCount > 0.) {
+                    float blockerDistance = blockerSum / blockerCount;
+                    float penumbra = sourceRadius * max(receiverDistance - blockerDistance, 0.) / (blockerDistance * receiverDistance);
+                    float filterRadius = max(inverseMapSize, min(0.25, penumbra));
+                    float visibility = 0.;
+                    for (int i = 0; i < 16; i++) {
+                        vec2 disk = PoissonSamplers32[i].xy;
+                        vec3 sampleDirection = cubeShadowTexelDirection(normalize(direction + (tangent * disk.x + bitangent * disk.y) * filterRadius), inverseMapSize);
+                        float denominator = dot(planeNormal, sampleDirection);
+                        float visible = 1.;
+                        if (denominator * planeDistance > 0.) {
+                            float receiverDepth = clamp((planeDistance / denominator + depthValues.x) / depthValues.y, 0., 1.);
+                            if (cubeContactShadowDepth(shadowSampler, sampleDirection) < receiverDepth) { visible = 0.; }
+                        }
+                        visibility += visible;
+                    }
+                    result = min(1., visibility / 16. + darkness);
+                }
+            }
+            return result;
+        }
+
+        // A fixed 15-point stratified pattern over the rectangle [-1, 1]^2.
+        #define inline
+        vec2 rectShadowSample(int index)
+        {
+            return vec2((float(index) + 0.5) / 8. - 1., (float((index * 5) % 16) + 0.5) / 8. - 1.);
+        }
+
+        // Contact-hardening cube shadow for a rectangular source with half extents halfWidth and halfHeight, sampled
+        // from the single cube rendered at its center: blockers hidden from the center are approximate.
+        #define inline
+        float computeShadowWithContactHardeningRectCube(vec3 worldPos, vec3 lightPosition, vec3 halfWidth, vec3 halfHeight, samplerCube shadowSampler, float inverseMapSize, float darkness, vec2 depthValues)
+        {
+            vec3 offset = worldPos - lightPosition;
+            float receiverDistance = length(offset);
+            vec3 direction = offset / max(receiverDistance, 0.0001);
+            vec3 planeNormal = cross(dFdx(worldPos), dFdy(worldPos));
+            float planeDistance = dot(planeNormal, offset);
+            vec3 u = halfWidth - direction * dot(halfWidth, direction);
+            vec3 v = halfHeight - direction * dot(halfHeight, direction);
+            float extent = max(length(u), length(v));
+            float result = 1.;
+            if (dot(planeNormal, planeNormal) < 1e-20 || receiverDistance <= 0.0001 || extent <= 0.000001) {
+                result = computeShadowWithPoissonSamplingCube(worldPos, lightPosition, shadowSampler, inverseMapSize, darkness, depthValues);
+            } else {
+                float nearDistance = max(depthValues.x, 0.0001);
+                float searchScale = max(2. * inverseMapSize / extent, min(0.5 / extent, max(receiverDistance - nearDistance, 0.) / (nearDistance * receiverDistance)));
+                float blockerSum = 0.;
+                float blockerCount = 0.;
+                for (int i = 0; i < 16; i++) {
+                    vec2 sourceUV = i == 0 ? vec2(0.) : rectShadowSample(i - 1);
+                    vec3 sampleDirection = cubeShadowTexelDirection(normalize(direction + (u * sourceUV.x + v * sourceUV.y) * searchScale), inverseMapSize);
+                    float denominator = dot(planeNormal, sampleDirection);
+                    if (denominator * planeDistance > 0.) {
+                        float planeReceiver = planeDistance / denominator;
+                        float storedDepth = cubeContactShadowDepth(shadowSampler, sampleDirection);
+                        float receiverDepth = clamp((planeReceiver + depthValues.x) / depthValues.y, 0., 1.);
+                        if (storedDepth < receiverDepth) {
+                            blockerSum += max(storedDepth * depthValues.y - depthValues.x, nearDistance);
+                            blockerCount += 1.;
+                        }
+                    }
+                }
+                if (blockerCount > 0.) {
+                    float blockerDistance = blockerSum / blockerCount;
+                    float filterScale = max(inverseMapSize / extent, min(0.5 / extent, max(receiverDistance - blockerDistance, 0.) / (blockerDistance * receiverDistance)));
+                    float visibility = 0.;
+                    for (int i = 0; i < 16; i++) {
+                        vec2 sourceUV = rectShadowSample(i);
+                        vec3 sampleDirection = cubeShadowTexelDirection(normalize(direction + (u * sourceUV.x + v * sourceUV.y) * filterScale), inverseMapSize);
+                        float denominator = dot(planeNormal, sampleDirection);
+                        float visible = 1.;
+                        if (denominator * planeDistance > 0.) {
+                            float receiverDepth = clamp((planeDistance / denominator + depthValues.x) / depthValues.y, 0., 1.);
+                            if (cubeContactShadowDepth(shadowSampler, sampleDirection) < receiverDepth) { visible = 0.; }
+                        }
+                        visibility += visible;
+                    }
+                    result = min(1., visibility / 16. + darkness);
+                }
+            }
+            return result;
+        }
+
         const vec3 PoissonSamplers64[64] = vec3[64](
             vec3(-0.613392, 0.617481, 0.),
             vec3(0.170019, -0.040254, 0.),

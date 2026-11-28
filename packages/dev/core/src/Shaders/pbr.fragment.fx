@@ -671,6 +671,8 @@ void main(void) {
 
     #include<lightFragment>[0..maxSimultaneousLights]
 
+    #define CUSTOM_FRAGMENT_BEFORE_FINAL_LIT_COMPONENTS
+
     // _____________________________ Compute Final Lit Components ________________________
     #include<pbrBlockFinalLitComponents>
 #endif // !UNLIT
