@@ -912,7 +912,9 @@ export class Effect implements IDisposable {
     }
 
     private _processCompilationErrors(e: any, previousPipelineContext: Nullable<IPipelineContext> = null, allowFallbacks = true) {
-        this._compilationError = typeof e?.stack === "string" ? e.stack : (e?.message ?? String(e));
+        // Keep the message when the stack does not repeat it (some runtimes' stacks hold only frames).
+        const message = e?.message ?? String(e);
+        this._compilationError = typeof e?.stack === "string" ? (e.stack.includes(message) ? e.stack : `${message}\n${e.stack}`) : message;
         const attributesNames = this._attributesNames;
         const fallbacks = this._fallbacks;
 

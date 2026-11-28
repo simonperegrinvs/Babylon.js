@@ -62,6 +62,9 @@ declare module "./mesh.pure" {
          */
         thinInstanceCount: number;
 
+        /** Monotonic revision of buffer assignment/upload requests; CPU-only edits require an explicit buffer update. */
+        readonly thinInstanceBufferVersion: number;
+
         /**
          * Sets a buffer to be used with thin instances. This method is a faster way to setup multiple instances than calling thinInstanceAdd repeatedly
          * @param kind name of the attribute. Use "matrix" to setup the buffer of matrices

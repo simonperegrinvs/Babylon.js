@@ -1248,8 +1248,16 @@ export abstract class PBRBaseMaterial extends PBRBaseMaterialBase {
                 this._onEffectCreatedObservable.notifyObservers(onCreatedEffectParameters);
             }
 
-            // Use previous effect while new one is compiling
-            if (this.allowShaderHotSwapping && previousEffect && !effect.isReady()) {
+            // Use previous effect while new one is compiling, if it renders to the same attachments and binds the same samplers
+            const framebufferCompatible =
+                previousEffect &&
+                previousEffect._multiTarget === effect._multiTarget &&
+                previousEffect.defines.match(/^#define SCENE_MRT_COUNT (\d+)$/m)?.[1] === effect.defines.match(/^#define SCENE_MRT_COUNT (\d+)$/m)?.[1];
+            const samplersCompatible =
+                previousEffect &&
+                previousEffect.getSamplers().join(",") === effect.getSamplers().join(",") &&
+                (previousEffect.defines.match(/^#define SHADOWCUBE\d+.*$/gm) ?? []).join("\n") === (effect.defines.match(/^#define SHADOWCUBE\d+.*$/gm) ?? []).join("\n");
+            if (this.allowShaderHotSwapping && previousEffect && framebufferCompatible && samplersCompatible && !effect.isReady()) {
                 defines.markAsUnprocessed();
 
                 forceWasNotReadyPreviously = this.isFrozen;

@@ -183,6 +183,8 @@ class _ThinInstanceDataStorage {
     public worldMatrices: Nullable<Matrix[]> = null;
     /** @internal */
     public masterMeshPreviousWorldMatrix: Nullable<Matrix>;
+    /** @internal */
+    public bufferVersion?: number;
 }
 
 /**
@@ -760,6 +762,7 @@ export class Mesh extends AbstractMesh implements IGetSetVerticesData {
                 "behaviors",
                 "worldMatrixFromCache",
                 "hasThinInstances",
+                "thinInstanceBufferVersion",
                 "cloneMeshMap",
                 "hasBoundingInfo",
                 "physicsBody",

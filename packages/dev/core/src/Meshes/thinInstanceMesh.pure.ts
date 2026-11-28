@@ -282,6 +282,14 @@ export function RegisterThinInstanceMesh(): void {
         return true;
     };
 
+    Object.defineProperty(Mesh.prototype, "thinInstanceBufferVersion", {
+        get: function (this: Mesh) {
+            return this._thinInstanceDataStorage.bufferVersion ?? 0;
+        },
+        enumerable: true,
+        configurable: true,
+    });
+
     Object.defineProperty(Mesh.prototype, "thinInstanceCount", {
         get: function (this: Mesh) {
             return this._thinInstanceDataStorage.instancesCount;
@@ -309,6 +317,7 @@ export function RegisterThinInstanceMesh(): void {
     };
 
     Mesh.prototype.thinInstanceSetBuffer = function (kind: string, buffer: Nullable<Float32Array>, stride: number = 0, staticBuffer: boolean = true): void {
+        this._thinInstanceDataStorage.bufferVersion = (this._thinInstanceDataStorage.bufferVersion ?? 0) + 1;
         stride = stride || 16;
 
         if (kind === "matrix") {
@@ -380,6 +389,7 @@ export function RegisterThinInstanceMesh(): void {
     };
 
     Mesh.prototype.thinInstanceBufferUpdated = function (kind: string): void {
+        this._thinInstanceDataStorage.bufferVersion = (this._thinInstanceDataStorage.bufferVersion ?? 0) + 1;
         // With no visible instance, upload the whole buffer: nothing else re-syncs it when the count goes back up
         const instancesCount = this._thinInstanceDataStorage.instancesCount || undefined;
         if (kind === "matrix") {
@@ -414,6 +424,7 @@ export function RegisterThinInstanceMesh(): void {
     };
 
     Mesh.prototype.thinInstancePartialBufferUpdate = function (kind: string, dataOrLength: Float32Array | number, offset: number): void {
+        this._thinInstanceDataStorage.bufferVersion = (this._thinInstanceDataStorage.bufferVersion ?? 0) + 1;
         if (kind === "matrix") {
             if (this._thinInstanceDataStorage.matrixBuffer) {
                 if (typeof dataOrLength === "number") {

@@ -486,7 +486,8 @@ export class ShaderCodeInliner {
 
                 for (let p = 0; p < params.length; ++p) {
                     const param = params[p].trim();
-                    paramNames.push(param);
+                    // Preserve a composite call argument as one expression when substituting it into the body.
+                    paramNames.push(/^[A-Za-z_]\w*$/.test(param) ? param : `(${param})`);
                 }
 
                 let retParamName: string | null = null;
