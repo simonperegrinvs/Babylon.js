@@ -624,14 +624,18 @@ export class ShadowGenerator implements IShadowGenerator {
     protected _filteringQuality = ShadowGenerator.QUALITY_HIGH;
     /**
      * Gets the PCF or PCSS Quality.
-     * Only valid if usePercentageCloserFiltering or usePercentageCloserFiltering is true.
+     * Only valid if usePercentageCloserFiltering or usePercentageCloserFiltering is true, or with cube contact hardening
+     * (cubeSourceRadius, useRectAreaContactHardening), whose blocker search and filter each take 16 taps at fixed places
+     * (high), or 12 (medium) or 8 (low) taps turned in each pixel: noise meant to be blended over frames.
      */
     public get filteringQuality(): number {
         return this._filteringQuality;
     }
     /**
      * Sets the PCF or PCSS Quality.
-     * Only valid if usePercentageCloserFiltering or usePercentageCloserFiltering is true.
+     * Only valid if usePercentageCloserFiltering or usePercentageCloserFiltering is true, or with cube contact hardening
+     * (cubeSourceRadius, useRectAreaContactHardening), whose blocker search and filter each take 16 taps at fixed places
+     * (high), or 12 (medium) or 8 (low) taps turned in each pixel: noise meant to be blended over frames.
      */
     public set filteringQuality(filteringQuality: number) {
         if (this._filteringQuality === filteringQuality) {
@@ -1988,6 +1992,12 @@ export class ShadowGenerator implements IShadowGenerator {
             // else default to high.
         } else if (this.usePoissonSampling) {
             defines["SHADOWPOISSON" + lightIndex] = true;
+            // Read by the cube contact-hardening filters, which take fewer taps at the lower qualities.
+            if (this._filteringQuality === ShadowGenerator.QUALITY_LOW) {
+                defines["SHADOWLOWQUALITY" + lightIndex] = true;
+            } else if (this._filteringQuality === ShadowGenerator.QUALITY_MEDIUM) {
+                defines["SHADOWMEDIUMQUALITY" + lightIndex] = true;
+            }
         } else if (this.useExponentialShadowMap || this.useBlurExponentialShadowMap) {
             defines["SHADOWESM" + lightIndex] = true;
         } else if (this.useCloseExponentialShadowMap || this.useBlurCloseExponentialShadowMap) {

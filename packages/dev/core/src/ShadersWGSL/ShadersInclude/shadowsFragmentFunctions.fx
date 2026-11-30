@@ -543,9 +543,33 @@
         #endif
     }
 
+    // The taps of a contact-hardening cube filter that takes fewer than 16 are at places that differ from pixel to
+    // pixel, by a number hashed from the receiver's world position.
+    fn contactShadowNoise(worldPos: vec3f, seed: vec3f) -> f32
+    {
+        return fract(sin(dot(worldPos, seed)) * 43758.5453);
+    }
+
+    // Tap index of taps on the unit disk: a golden-angle spiral turned by turn radians.
+    fn contactShadowSpiral(index: i32, taps: i32, turn: f32) -> vec2f
+    {
+        let sweep = f32(index) * 2.39996323 + turn;
+        return sqrt((f32(index) + 0.5) / f32(taps)) * vec2f(cos(sweep), sin(sweep));
+    }
+
+    // Tap index on the square [-1, 1]^2: an R2 sequence moved by shift.
+    fn contactShadowSquare(index: i32, shift: vec2f) -> vec2f
+    {
+        return fract(vec2f(0.7548776662, 0.5698402910) * f32(index) + shift) * 2. - 1.;
+    }
+
     // Contact-hardening (PCSS) cube shadow for a spherical source of radius sourceRadius: a blocker search and
     // a filter, both on the receiver's plane, whose cone widths follow the source size.
-    fn computeShadowWithContactHardeningCube(worldPos: vec3f, lightPosition: vec3f, shadowTexture: texture_cube<f32>, shadowSampler: sampler, inverseMapSize: f32, sourceRadius: f32, darkness: f32, depthValues: vec2f) -> f32
+    // Each takes `taps` reads of the cube to find the blockers and as many to filter. With 16 they are at fixed
+    // places. With fewer they are turned by an angle hashed from the receiver's position, which trades the bands
+    // of a sparse fixed pattern for noise: for a renderer that blends frames drawn at sub-pixel offsets, where the
+    // angle differs from frame to frame.
+    fn computeShadowWithContactHardeningCube(worldPos: vec3f, lightPosition: vec3f, shadowTexture: texture_cube<f32>, shadowSampler: sampler, inverseMapSize: f32, sourceRadius: f32, darkness: f32, depthValues: vec2f, taps: i32) -> f32
     {
         let offset = worldPos - lightPosition;
         let receiverDistance = length(offset);
@@ -559,13 +583,15 @@
             let referenceAxis = select(vec3f(0., 1., 0.), vec3f(0., 0., 1.), abs(direction.z) < 0.999);
             let tangent = normalize(cross(referenceAxis, direction));
             let bitangent = cross(direction, tangent);
+            let turn = 6.2831853 * contactShadowNoise(worldPos, vec3f(12.9898, 78.233, 37.719));
             let nearDistance = max(depthValues.x, 0.0001);
             let searchRadius = max(2. * inverseMapSize, min(0.25, sourceRadius * max(receiverDistance - nearDistance, 0.) / (nearDistance * receiverDistance)));
             var blockerSum = 0.;
             var blockerCount = 0.;
-            for (var i = 0; i < 16; i++) {
+            for (var i = 0; i < taps; i++) {
                 var disk = vec2f(0.);
                 if (i > 0) { disk = PoissonSamplers32[i - 1].xy; }
+                if (taps < 16) { disk = contactShadowSpiral(i, taps, turn); }
                 let sampleDirection = cubeShadowTexelDirection(normalize(direction + (tangent * disk.x + bitangent * disk.y) * searchRadius), inverseMapSize);
                 let denominator = dot(planeNormal, sampleDirection);
                 if (denominator * planeDistance > 0.) {
@@ -583,8 +609,9 @@
                 let penumbra = sourceRadius * max(receiverDistance - blockerDistance, 0.) / (blockerDistance * receiverDistance);
                 let filterRadius = max(inverseMapSize, min(0.25, penumbra));
                 var visibility = 0.;
-                for (var i = 0; i < 16; i++) {
-                    let disk = PoissonSamplers32[i].xy;
+                for (var i = 0; i < taps; i++) {
+                    var disk = PoissonSamplers32[i].xy;
+                    if (taps < 16) { disk = contactShadowSpiral(i, taps, turn + 1.9); }
                     let sampleDirection = cubeShadowTexelDirection(normalize(direction + (tangent * disk.x + bitangent * disk.y) * filterRadius), inverseMapSize);
                     let denominator = dot(planeNormal, sampleDirection);
                     var visible = 1.;
@@ -594,7 +621,7 @@
                     }
                     visibility += visible;
                 }
-                result = min(1., visibility / 16. + darkness);
+                result = min(1., visibility / f32(taps) + darkness);
             }
         }
         return result;
@@ -608,7 +635,7 @@
 
     // Contact-hardening cube shadow for a rectangular source with half extents halfWidth and halfHeight, sampled
     // from the single cube rendered at its center: blockers hidden from the center are approximate.
-    fn computeShadowWithContactHardeningRectCube(worldPos: vec3f, lightPosition: vec3f, halfWidth: vec3f, halfHeight: vec3f, shadowTexture: texture_cube<f32>, shadowSampler: sampler, inverseMapSize: f32, darkness: f32, depthValues: vec2f) -> f32
+    fn computeShadowWithContactHardeningRectCube(worldPos: vec3f, lightPosition: vec3f, halfWidth: vec3f, halfHeight: vec3f, shadowTexture: texture_cube<f32>, shadowSampler: sampler, inverseMapSize: f32, darkness: f32, depthValues: vec2f, taps: i32) -> f32
     {
         let offset = worldPos - lightPosition;
         let receiverDistance = length(offset);
@@ -618,6 +645,7 @@
         let u = halfWidth - direction * dot(halfWidth, direction);
         let v = halfHeight - direction * dot(halfHeight, direction);
         let extent = max(length(u), length(v));
+        let shift = vec2f(contactShadowNoise(worldPos, vec3f(12.9898, 78.233, 37.719)), contactShadowNoise(worldPos, vec3f(39.3468, 11.1351, 83.1559)));
         var result: f32 = 1.;
         if (dot(planeNormal, planeNormal) < 1e-20 || receiverDistance <= 0.0001 || extent <= 0.000001) {
             result = computeShadowWithPoissonSamplingCube(worldPos, lightPosition, shadowTexture, shadowSampler, inverseMapSize, darkness, depthValues);
@@ -626,9 +654,10 @@
             let searchScale = max(2. * inverseMapSize / extent, min(0.5 / extent, max(receiverDistance - nearDistance, 0.) / (nearDistance * receiverDistance)));
             var blockerSum = 0.;
             var blockerCount = 0.;
-            for (var i = 0; i < 16; i++) {
+            for (var i = 0; i < taps; i++) {
                 var sourceUV = vec2f(0.);
                 if (i > 0) { sourceUV = rectShadowSample(i - 1); }
+                if (taps < 16) { sourceUV = contactShadowSquare(i, shift); }
                 let sampleDirection = cubeShadowTexelDirection(normalize(direction + (u * sourceUV.x + v * sourceUV.y) * searchScale), inverseMapSize);
                 let denominator = dot(planeNormal, sampleDirection);
                 if (denominator * planeDistance > 0.) {
@@ -645,8 +674,9 @@
                 let blockerDistance = blockerSum / blockerCount;
                 let filterScale = max(inverseMapSize / extent, min(0.5 / extent, max(receiverDistance - blockerDistance, 0.) / (blockerDistance * receiverDistance)));
                 var visibility = 0.;
-                for (var i = 0; i < 16; i++) {
-                    let sourceUV = rectShadowSample(i);
+                for (var i = 0; i < taps; i++) {
+                    var sourceUV = rectShadowSample(i);
+                    if (taps < 16) { sourceUV = contactShadowSquare(i, shift.yx); }
                     let sampleDirection = cubeShadowTexelDirection(normalize(direction + (u * sourceUV.x + v * sourceUV.y) * filterScale), inverseMapSize);
                     let denominator = dot(planeNormal, sampleDirection);
                     var visible = 1.;
@@ -656,7 +686,7 @@
                     }
                     visibility += visible;
                 }
-                result = min(1., visibility / 16. + darkness);
+                result = min(1., visibility / f32(taps) + darkness);
             }
         }
         return result;

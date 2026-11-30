@@ -369,11 +369,24 @@
             #if defined(SHADOWCUBE{X})
                 #if defined(WEBGL2) || defined(WEBGPU) || defined(NATIVE)
                     // shadowsInfo.z carries the contact-hardening source size; zero keeps Poisson filtering.
+                    // The filtering quality gives the taps: 8 or 12 turned in each pixel, or 16 at fixed places.
                     if (light{X}.shadowsInfo.z > 0.) {
                         #ifdef AREALIGHT{X}
-                            shadow = computeShadowWithContactHardeningRectCube(vPositionW, light{X}.vLightData.xyz, light{X}.vLightWidth.xyz, light{X}.vLightHeight.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.x, light{X}.depthValues);
+                            #if defined(SHADOWLOWQUALITY{X})
+                                shadow = computeShadowWithContactHardeningRectCube(vPositionW, light{X}.vLightData.xyz, light{X}.vLightWidth.xyz, light{X}.vLightHeight.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.x, light{X}.depthValues, 8);
+                            #elif defined(SHADOWMEDIUMQUALITY{X})
+                                shadow = computeShadowWithContactHardeningRectCube(vPositionW, light{X}.vLightData.xyz, light{X}.vLightWidth.xyz, light{X}.vLightHeight.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.x, light{X}.depthValues, 12);
+                            #else
+                                shadow = computeShadowWithContactHardeningRectCube(vPositionW, light{X}.vLightData.xyz, light{X}.vLightWidth.xyz, light{X}.vLightHeight.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.x, light{X}.depthValues, 16);
+                            #endif
                         #else
-                            shadow = computeShadowWithContactHardeningCube(vPositionW, light{X}.vLightData.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.z, light{X}.shadowsInfo.x, light{X}.depthValues);
+                            #if defined(SHADOWLOWQUALITY{X})
+                                shadow = computeShadowWithContactHardeningCube(vPositionW, light{X}.vLightData.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.z, light{X}.shadowsInfo.x, light{X}.depthValues, 8);
+                            #elif defined(SHADOWMEDIUMQUALITY{X})
+                                shadow = computeShadowWithContactHardeningCube(vPositionW, light{X}.vLightData.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.z, light{X}.shadowsInfo.x, light{X}.depthValues, 12);
+                            #else
+                                shadow = computeShadowWithContactHardeningCube(vPositionW, light{X}.vLightData.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.z, light{X}.shadowsInfo.x, light{X}.depthValues, 16);
+                            #endif
                         #endif
                     } else {
                         shadow = computeShadowWithPoissonSamplingCube(vPositionW, light{X}.vLightData.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.x, light{X}.depthValues);

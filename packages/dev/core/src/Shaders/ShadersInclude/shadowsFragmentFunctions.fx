@@ -575,10 +575,35 @@
             #endif
         }
 
+        // The taps of a contact-hardening cube filter that takes fewer than 16 are at places that differ from pixel to
+        // pixel, by a number hashed from the receiver's world position. These stay out of line, so that each inlined copy
+        // of a filter carries a call and not the code.
+        float contactShadowNoise(vec3 worldPos, vec3 seed)
+        {
+            return fract(sin(dot(worldPos, seed)) * 43758.5453);
+        }
+
+        // Tap index of taps on the unit disk: a golden-angle spiral turned by turn radians.
+        vec2 contactShadowSpiral(int index, int taps, float turn)
+        {
+            float sweep = float(index) * 2.39996323 + turn;
+            return sqrt((float(index) + 0.5) / float(taps)) * vec2(cos(sweep), sin(sweep));
+        }
+
+        // Tap index on the square [-1, 1]^2: an R2 sequence moved by shift.
+        vec2 contactShadowSquare(int index, vec2 shift)
+        {
+            return fract(vec2(0.7548776662, 0.5698402910) * float(index) + shift) * 2. - 1.;
+        }
+
         // Contact-hardening (PCSS) cube shadow for a spherical source of radius sourceRadius: a blocker search and
         // a filter, both on the receiver's plane, whose cone widths follow the source size.
+        // Each takes `taps` reads of the cube to find the blockers and as many to filter. With 16 they are at fixed
+        // places. With fewer they are turned by an angle hashed from the receiver's position, which trades the bands
+        // of a sparse fixed pattern for noise: for a renderer that blends frames drawn at sub-pixel offsets, where the
+        // angle differs from frame to frame.
         #define inline
-        float computeShadowWithContactHardeningCube(vec3 worldPos, vec3 lightPosition, samplerCube shadowSampler, float inverseMapSize, float sourceRadius, float darkness, vec2 depthValues)
+        float computeShadowWithContactHardeningCube(vec3 worldPos, vec3 lightPosition, samplerCube shadowSampler, float inverseMapSize, float sourceRadius, float darkness, vec2 depthValues, int taps)
         {
             vec3 offset = worldPos - lightPosition;
             float receiverDistance = length(offset);
@@ -592,12 +617,14 @@
                 vec3 referenceAxis = abs(direction.z) < 0.999 ? vec3(0., 0., 1.) : vec3(0., 1., 0.);
                 vec3 tangent = normalize(cross(referenceAxis, direction));
                 vec3 bitangent = cross(direction, tangent);
+                float turn = 6.2831853 * contactShadowNoise(worldPos, vec3(12.9898, 78.233, 37.719));
                 float nearDistance = max(depthValues.x, 0.0001);
                 float searchRadius = max(2. * inverseMapSize, min(0.25, sourceRadius * max(receiverDistance - nearDistance, 0.) / (nearDistance * receiverDistance)));
                 float blockerSum = 0.;
                 float blockerCount = 0.;
-                for (int i = 0; i < 16; i++) {
+                for (int i = 0; i < taps; i++) {
                     vec2 disk = i == 0 ? vec2(0.) : PoissonSamplers32[i - 1].xy;
+                    if (taps < 16) { disk = contactShadowSpiral(i, taps, turn); }
                     vec3 sampleDirection = cubeShadowTexelDirection(normalize(direction + (tangent * disk.x + bitangent * disk.y) * searchRadius), inverseMapSize);
                     float denominator = dot(planeNormal, sampleDirection);
                     if (denominator * planeDistance > 0.) {
@@ -615,8 +642,9 @@
                     float penumbra = sourceRadius * max(receiverDistance - blockerDistance, 0.) / (blockerDistance * receiverDistance);
                     float filterRadius = max(inverseMapSize, min(0.25, penumbra));
                     float visibility = 0.;
-                    for (int i = 0; i < 16; i++) {
+                    for (int i = 0; i < taps; i++) {
                         vec2 disk = PoissonSamplers32[i].xy;
+                        if (taps < 16) { disk = contactShadowSpiral(i, taps, turn + 1.9); }
                         vec3 sampleDirection = cubeShadowTexelDirection(normalize(direction + (tangent * disk.x + bitangent * disk.y) * filterRadius), inverseMapSize);
                         float denominator = dot(planeNormal, sampleDirection);
                         float visible = 1.;
@@ -626,7 +654,7 @@
                         }
                         visibility += visible;
                     }
-                    result = min(1., visibility / 16. + darkness);
+                    result = min(1., visibility / float(taps) + darkness);
                 }
             }
             return result;
@@ -642,7 +670,7 @@
         // Contact-hardening cube shadow for a rectangular source with half extents halfWidth and halfHeight, sampled
         // from the single cube rendered at its center: blockers hidden from the center are approximate.
         #define inline
-        float computeShadowWithContactHardeningRectCube(vec3 worldPos, vec3 lightPosition, vec3 halfWidth, vec3 halfHeight, samplerCube shadowSampler, float inverseMapSize, float darkness, vec2 depthValues)
+        float computeShadowWithContactHardeningRectCube(vec3 worldPos, vec3 lightPosition, vec3 halfWidth, vec3 halfHeight, samplerCube shadowSampler, float inverseMapSize, float darkness, vec2 depthValues, int taps)
         {
             vec3 offset = worldPos - lightPosition;
             float receiverDistance = length(offset);
@@ -652,6 +680,7 @@
             vec3 u = halfWidth - direction * dot(halfWidth, direction);
             vec3 v = halfHeight - direction * dot(halfHeight, direction);
             float extent = max(length(u), length(v));
+            vec2 shift = vec2(contactShadowNoise(worldPos, vec3(12.9898, 78.233, 37.719)), contactShadowNoise(worldPos, vec3(39.3468, 11.1351, 83.1559)));
             float result = 1.;
             if (dot(planeNormal, planeNormal) < 1e-20 || receiverDistance <= 0.0001 || extent <= 0.000001) {
                 result = computeShadowWithPoissonSamplingCube(worldPos, lightPosition, shadowSampler, inverseMapSize, darkness, depthValues);
@@ -660,8 +689,9 @@
                 float searchScale = max(2. * inverseMapSize / extent, min(0.5 / extent, max(receiverDistance - nearDistance, 0.) / (nearDistance * receiverDistance)));
                 float blockerSum = 0.;
                 float blockerCount = 0.;
-                for (int i = 0; i < 16; i++) {
+                for (int i = 0; i < taps; i++) {
                     vec2 sourceUV = i == 0 ? vec2(0.) : rectShadowSample(i - 1);
+                    if (taps < 16) { sourceUV = contactShadowSquare(i, shift); }
                     vec3 sampleDirection = cubeShadowTexelDirection(normalize(direction + (u * sourceUV.x + v * sourceUV.y) * searchScale), inverseMapSize);
                     float denominator = dot(planeNormal, sampleDirection);
                     if (denominator * planeDistance > 0.) {
@@ -678,8 +708,9 @@
                     float blockerDistance = blockerSum / blockerCount;
                     float filterScale = max(inverseMapSize / extent, min(0.5 / extent, max(receiverDistance - blockerDistance, 0.) / (blockerDistance * receiverDistance)));
                     float visibility = 0.;
-                    for (int i = 0; i < 16; i++) {
+                    for (int i = 0; i < taps; i++) {
                         vec2 sourceUV = rectShadowSample(i);
+                        if (taps < 16) { sourceUV = contactShadowSquare(i, shift.yx); }
                         vec3 sampleDirection = cubeShadowTexelDirection(normalize(direction + (u * sourceUV.x + v * sourceUV.y) * filterScale), inverseMapSize);
                         float denominator = dot(planeNormal, sampleDirection);
                         float visible = 1.;
@@ -689,7 +720,7 @@
                         }
                         visibility += visible;
                     }
-                    result = min(1., visibility / 16. + darkness);
+                    result = min(1., visibility / float(taps) + darkness);
                 }
             }
             return result;
