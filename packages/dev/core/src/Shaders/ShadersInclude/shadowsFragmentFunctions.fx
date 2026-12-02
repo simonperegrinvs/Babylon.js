@@ -598,17 +598,17 @@
 
         // Contact-hardening (PCSS) cube shadow for a spherical source of radius sourceRadius: a blocker search and
         // a filter, both on the receiver's plane, whose cone widths follow the source size.
+        // planeNormal is that plane, cross(dFdx(worldPos), dFdy(worldPos)): the caller takes it, outside any branch.
         // Each takes `taps` reads of the cube to find the blockers and as many to filter. With 16 they are at fixed
         // places. With fewer they are turned by an angle hashed from the receiver's position, which trades the bands
         // of a sparse fixed pattern for noise: for a renderer that blends frames drawn at sub-pixel offsets, where the
         // angle differs from frame to frame.
         #define inline
-        float computeShadowWithContactHardeningCube(vec3 worldPos, vec3 lightPosition, samplerCube shadowSampler, float inverseMapSize, float sourceRadius, float darkness, vec2 depthValues, int taps)
+        float computeShadowWithContactHardeningCube(vec3 worldPos, vec3 planeNormal, vec3 lightPosition, samplerCube shadowSampler, float inverseMapSize, float sourceRadius, float darkness, vec2 depthValues, int taps)
         {
             vec3 offset = worldPos - lightPosition;
             float receiverDistance = length(offset);
             vec3 direction = offset / max(receiverDistance, 0.0001);
-            vec3 planeNormal = cross(dFdx(worldPos), dFdy(worldPos));
             float planeDistance = dot(planeNormal, offset);
             float result = 1.;
             if (dot(planeNormal, planeNormal) < 1e-20 || receiverDistance <= 0.0001) {
@@ -669,13 +669,13 @@
 
         // Contact-hardening cube shadow for a rectangular source with half extents halfWidth and halfHeight, sampled
         // from the single cube rendered at its center: blockers hidden from the center are approximate.
+        // planeNormal is the receiver's plane, as for the spherical source.
         #define inline
-        float computeShadowWithContactHardeningRectCube(vec3 worldPos, vec3 lightPosition, vec3 halfWidth, vec3 halfHeight, samplerCube shadowSampler, float inverseMapSize, float darkness, vec2 depthValues, int taps)
+        float computeShadowWithContactHardeningRectCube(vec3 worldPos, vec3 planeNormal, vec3 lightPosition, vec3 halfWidth, vec3 halfHeight, samplerCube shadowSampler, float inverseMapSize, float darkness, vec2 depthValues, int taps)
         {
             vec3 offset = worldPos - lightPosition;
             float receiverDistance = length(offset);
             vec3 direction = offset / max(receiverDistance, 0.0001);
-            vec3 planeNormal = cross(dFdx(worldPos), dFdy(worldPos));
             float planeDistance = dot(planeNormal, offset);
             vec3 u = halfWidth - direction * dot(halfWidth, direction);
             vec3 v = halfHeight - direction * dot(halfHeight, direction);

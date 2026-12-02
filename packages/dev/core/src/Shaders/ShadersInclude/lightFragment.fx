@@ -277,6 +277,39 @@
     #endif
 
     #ifdef SHADOW{X}
+        #if defined(SHADOWPOISSON{X}) && defined(SHADOWCUBE{X}) && (defined(WEBGL2) || defined(WEBGPU) || defined(NATIVE))
+            // The receiver's plane for the contact-hardening filters, from derivatives taken outside any branch.
+            vec3 receiverPlane{X} = cross(dFdx(vPositionW), dFdy(vPositionW));
+        #endif
+
+        // SHADOWSKIPUNLIT: the shadow is not computed where the light adds nothing, as past its range. Every term of
+        // the light is multiplied by the shadow, so where they are all zero the result is the same without it.
+        // SHADOWSKIPBACKFACING also leaves it out where the surface is turned from the light, and takes the light as
+        // shadowed there: its terms carry saturateEps(NdotL), a ten millionth, as their factor.
+        #if defined(SHADOWSKIPUNLIT) && !defined(SHADOWONLY) && !defined(CUSTOMUSERLIGHTING) && !defined(SHADOWCSM{X}) && (!defined(LIGHTMAP) || !defined(LIGHTMAPEXCLUDED{X}))
+            bool unlit{X} = all(equal(info.diffuse, vec3(0.)));
+            #ifdef SPECULARTERM
+                unlit{X} = unlit{X} && all(equal(info.specular, vec3(0.)));
+            #endif
+            #ifdef PBR
+                #ifdef SS_TRANSLUCENCY
+                    unlit{X} = unlit{X} && all(equal(info.diffuseTransmission, vec3(0.)));
+                #endif
+                #ifdef CLEARCOAT
+                    unlit{X} = unlit{X} && all(equal(info.clearCoat.rgb, vec3(0.)));
+                #endif
+                #ifdef SHEEN
+                    unlit{X} = unlit{X} && all(equal(info.sheen.rgb, vec3(0.)));
+                #endif
+                #if defined(SHADOWSKIPBACKFACING) && (defined(POINTLIGHT{X}) || defined(SPOTLIGHT{X}) || defined(DIRLIGHT{X})) && !defined(SS_TRANSLUCENCY) && !defined(CLEARCOAT)
+                    unlit{X} = unlit{X} || preInfo.NdotLUnclamped <= 0.;
+                #endif
+            #endif
+            if (unlit{X}) {
+                shadow = 0.;
+            } else {
+        #endif
+
         #ifdef SHADOWCSM{X}
             for (int i = 0; i < SHADOWCSMNUM_CASCADES{X}; i++)
             {
@@ -373,19 +406,19 @@
                     if (light{X}.shadowsInfo.z > 0.) {
                         #ifdef AREALIGHT{X}
                             #if defined(SHADOWLOWQUALITY{X})
-                                shadow = computeShadowWithContactHardeningRectCube(vPositionW, light{X}.vLightData.xyz, light{X}.vLightWidth.xyz, light{X}.vLightHeight.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.x, light{X}.depthValues, 8);
+                                shadow = computeShadowWithContactHardeningRectCube(vPositionW, receiverPlane{X}, light{X}.vLightData.xyz, light{X}.vLightWidth.xyz, light{X}.vLightHeight.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.x, light{X}.depthValues, 8);
                             #elif defined(SHADOWMEDIUMQUALITY{X})
-                                shadow = computeShadowWithContactHardeningRectCube(vPositionW, light{X}.vLightData.xyz, light{X}.vLightWidth.xyz, light{X}.vLightHeight.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.x, light{X}.depthValues, 12);
+                                shadow = computeShadowWithContactHardeningRectCube(vPositionW, receiverPlane{X}, light{X}.vLightData.xyz, light{X}.vLightWidth.xyz, light{X}.vLightHeight.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.x, light{X}.depthValues, 12);
                             #else
-                                shadow = computeShadowWithContactHardeningRectCube(vPositionW, light{X}.vLightData.xyz, light{X}.vLightWidth.xyz, light{X}.vLightHeight.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.x, light{X}.depthValues, 16);
+                                shadow = computeShadowWithContactHardeningRectCube(vPositionW, receiverPlane{X}, light{X}.vLightData.xyz, light{X}.vLightWidth.xyz, light{X}.vLightHeight.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.x, light{X}.depthValues, 16);
                             #endif
                         #else
                             #if defined(SHADOWLOWQUALITY{X})
-                                shadow = computeShadowWithContactHardeningCube(vPositionW, light{X}.vLightData.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.z, light{X}.shadowsInfo.x, light{X}.depthValues, 8);
+                                shadow = computeShadowWithContactHardeningCube(vPositionW, receiverPlane{X}, light{X}.vLightData.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.z, light{X}.shadowsInfo.x, light{X}.depthValues, 8);
                             #elif defined(SHADOWMEDIUMQUALITY{X})
-                                shadow = computeShadowWithContactHardeningCube(vPositionW, light{X}.vLightData.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.z, light{X}.shadowsInfo.x, light{X}.depthValues, 12);
+                                shadow = computeShadowWithContactHardeningCube(vPositionW, receiverPlane{X}, light{X}.vLightData.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.z, light{X}.shadowsInfo.x, light{X}.depthValues, 12);
                             #else
-                                shadow = computeShadowWithContactHardeningCube(vPositionW, light{X}.vLightData.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.z, light{X}.shadowsInfo.x, light{X}.depthValues, 16);
+                                shadow = computeShadowWithContactHardeningCube(vPositionW, receiverPlane{X}, light{X}.vLightData.xyz, shadowTexture{X}, light{X}.shadowsInfo.y, light{X}.shadowsInfo.z, light{X}.shadowsInfo.x, light{X}.depthValues, 16);
                             #endif
                         #endif
                     } else {
@@ -419,6 +452,10 @@
             #else
                 shadow = computeShadow(vPositionFromLight{X}, vDepthMetric{X}, shadowTexture{X}, light{X}.shadowsInfo.x, light{X}.shadowsInfo.w);
             #endif
+        #endif
+
+        #if defined(SHADOWSKIPUNLIT) && !defined(SHADOWONLY) && !defined(CUSTOMUSERLIGHTING) && !defined(SHADOWCSM{X}) && (!defined(LIGHTMAP) || !defined(LIGHTMAPEXCLUDED{X}))
+            }
         #endif
 
         #ifdef SHADOWONLY
