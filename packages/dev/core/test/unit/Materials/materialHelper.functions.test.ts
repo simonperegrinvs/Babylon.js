@@ -7,6 +7,7 @@ import {
     BindLights,
     AreLightsTexturesReady,
 } from "core/Materials/materialHelper.functions";
+import { LightConstants } from "core/Lights/lightConstants";
 import { Logger } from "core/Misc/logger";
 import { type AbstractMesh } from "core/Meshes/abstractMesh";
 import { type Scene } from "core/scene";
@@ -234,5 +235,69 @@ describe("maxSimultaneousLights clamping against the per-stage uniform buffer li
         expect(AreLightsTexturesReady(makeScene(webGpuLimit), mesh, 10)).toBe(false);
         mesh.lightSources[9].areLightTexturesReady = () => true;
         expect(AreLightsTexturesReady(makeScene(webGpuLimit), mesh, 10)).toBe(true);
+    });
+});
+
+describe("light slots a mesh no longer uses", () => {
+    const makeScene = (): Scene => {
+        const engine = { getCaps: () => ({}) };
+        return { lightsEnabled: true, shadowsEnabled: false, activeCamera: null, getEngine: () => engine } as unknown as Scene;
+    };
+
+    // A light that sets every define a light can set for its own slot.
+    const makeLight = () =>
+        ({
+            prepareLightSpecificDefines: (defines: any, lightIndex: number) => {
+                defines["PROJECTEDLIGHTTEXTURE" + lightIndex] = true;
+                defines["IESLIGHTTEXTURE" + lightIndex] = true;
+                defines["RECTAREALIGHTEMISSIONTEXTURE" + lightIndex] = true;
+            },
+            falloffType: LightConstants.FALLOFF_GLTF,
+            specular: { equalsFloats: () => true },
+            shadowEnabled: false,
+            getShadowGenerator: () => null,
+            lightmapMode: LightConstants.LIGHTMAP_SHADOWSONLY,
+        }) as any;
+
+    const makeMesh = (lightCount: number): AbstractMesh =>
+        ({
+            lightSources: new Array(lightCount).fill(null).map(makeLight),
+            receiveShadows: false,
+        }) as unknown as AbstractMesh;
+
+    const makeDefines = () => ({ _areLightsDirty: true, _needNormals: false, rebuild: () => {} }) as any;
+
+    const setDefines = (defines: any) =>
+        Object.keys(defines)
+            .filter((name) => !name.startsWith("_") && defines[name] === true)
+            .sort();
+
+    const ownDefines = ["LIGHT_FALLOFF_GLTF", "LIGHTMAPEXCLUDED", "LIGHTMAPNOSPECULAR", "PROJECTEDLIGHTTEXTURE", "IESLIGHTTEXTURE", "RECTAREALIGHTEMISSIONTEXTURE"];
+
+    it("turns off what the slot's light had set, so the defines read as those of a mesh that never had the light", () => {
+        const scene = makeScene();
+        const worn = makeDefines();
+        PrepareDefinesForLights(scene, makeMesh(3), worn, true, 4);
+        for (const name of ownDefines) {
+            expect(worn[name + 2]).toBe(true);
+        }
+
+        worn._areLightsDirty = true;
+        PrepareDefinesForLights(scene, makeMesh(1), worn, true, 4);
+        const fresh = makeDefines();
+        PrepareDefinesForLights(scene, makeMesh(1), fresh, true, 4);
+
+        expect(setDefines(worn)).toEqual(setDefines(fresh));
+        for (const name of ownDefines) {
+            expect(worn[name + 0]).toBe(true);
+            expect(worn[name + 1]).toBe(false);
+            expect(worn[name + 2]).toBe(false);
+        }
+    });
+
+    it("gives a slot that was never used no defines", () => {
+        const defines = makeDefines();
+        PrepareDefinesForLights(makeScene(), makeMesh(1), defines, true, 4);
+        expect(Object.keys(defines).filter((name) => /[1-3]$/.test(name))).toEqual([]);
     });
 });

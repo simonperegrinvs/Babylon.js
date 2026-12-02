@@ -859,6 +859,16 @@ export function PrepareDefinesForLights(scene: Scene, mesh: AbstractMesh, define
             defines["SHADOWCUBE" + index] = false;
             defines["SHADOWLOWQUALITY" + index] = false;
             defines["SHADOWMEDIUMQUALITY" + index] = false;
+            // What the light of the slot set for itself. Left set it is a line of the shader, and a mesh that once had
+            // more lights gets another shader than a mesh with the same lights that never did.
+            defines["LIGHT_FALLOFF_PHYSICAL" + index] = false;
+            defines["LIGHT_FALLOFF_GLTF" + index] = false;
+            defines["LIGHT_FALLOFF_STANDARD" + index] = false;
+            defines["LIGHTMAPEXCLUDED" + index] = false;
+            defines["LIGHTMAPNOSPECULAR" + index] = false;
+            defines["PROJECTEDLIGHTTEXTURE" + index] = false;
+            defines["IESLIGHTTEXTURE" + index] = false;
+            defines["RECTAREALIGHTEMISSIONTEXTURE" + index] = false;
         }
     }
     defines["LIGHTCOUNT"] = lightIndex;
